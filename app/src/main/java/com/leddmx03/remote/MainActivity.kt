@@ -56,6 +56,9 @@ class MainActivity : Activity() {
         var ch: BluetoothGattCharacteristic? = null
         var connected = false
         var selected = true
+        var channelOrder: String
+            get() = prefs.getString("channel_order_" + device.address, "RGB") ?: "RGB"
+            set(value) { prefs.edit().putString("channel_order_" + device.address, value).apply() }
         var customName: String
             get() = prefs.getString("device_name_${device.address}", null) ?: ""
             set(value) { prefs.edit().putString("device_name_${device.address}", value).apply() }
@@ -115,7 +118,7 @@ class MainActivity : Activity() {
         }
         colorCard.addView(bright)
         colorCard.addView(sectionTitle("Готовые цвета","Нажми для моментального применения"))
-        val presetGrid = GridLayout(this).apply { columnCount=4 }
+        val presetGrid = GridLayout(this).apply { columnCount=3 }
         val presetData = arrayOf(
             "Красный" to 0xFFFF3030.toInt(),"Оранжевый" to 0xFFFF9D24.toInt(),
             "Жёлтый" to 0xFFFFE34B.toInt(),"Зелёный" to 0xFF36D978.toInt(),
@@ -125,10 +128,19 @@ class MainActivity : Activity() {
             "Холодный" to 0xFF7893B8.toInt(),"Выкл." to Color.BLACK
         )
         presetData.forEach { p ->
-            val b = button(p.first,false) { setRgb(Color.red(p.second),Color.green(p.second),Color.blue(p.second),true) }
-            presetGrid.addView(b,GridLayout.LayoutParams().apply {
-                width=0; height=dp(42); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
-                setMargins(dp(3),dp(3),dp(3),dp(3))
+            val swatch = LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER
+                background=rounded(p.second,14); setPadding(dp(4),dp(8),dp(4),dp(8))
+                setOnClickListener { setRgb(Color.red(p.second),Color.green(p.second),Color.blue(p.second),true) }
+            }
+            val dot = View(this).apply {
+                background=GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(p.second); setStroke(dp(2),Color.WHITE) }
+            }
+            swatch.addView(dot,LinearLayout.LayoutParams(dp(30),dp(30)))
+            swatch.addView(text(p.first,11,if(p.second==Color.WHITE || p.second==0xFFFFE34B.toInt()) Color.BLACK else Color.WHITE,true))
+            presetGrid.addView(swatch,GridLayout.LayoutParams().apply {
+                width=0; height=dp(76); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
+                setMargins(dp(4),dp(4),dp(4),dp(4))
             })
         }
         colorCard.addView(presetGrid)
@@ -517,6 +529,23 @@ class MainActivity : Activity() {
             top.addView(names,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(button("✎",false) { rename(r) })
             row.addView(top)
+            row.addView(text("Порядок цветовых каналов",12,muted),margin(-1,-2,0,8,0,0))
+            val orders = arrayOf("RGB","RBG","GRB","GBR","BRG","BGR")
+            val orderSpinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, orders)
+                setSelection(orders.indexOf(r.channelOrder).let { if(it < 0) 0 else it })
+                onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+                    override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) {
+                        val selectedOrder=orders[position]
+                        if(r.channelOrder!=selectedOrder) {
+                            r.channelOrder=selectedOrder
+                            say("Для " + r.displayName + " установлен порядок " + selectedOrder)
+                        }
+                    }
+                }
+            }
+            row.addView(orderSpinner,margin(-1,dp(44),0,0,0,0))
             row.addView(button(if(r.connected) "Подключено" else "Подключить",r.connected) { connect(r.device) },margin(-1,dp(40),0,8,0,0))
             list.addView(row,margin(-1,-2,0,0,0,9))
         }
@@ -544,11 +573,20 @@ class MainActivity : Activity() {
         } catch(e:Exception) { say("Подключение: ${e.message}") }
     }
     private fun colorPacket(r:Int,g:Int,b:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x07,r.toByte(),g.toByte(),b.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+    private fun applyChannelOrder(packet:ByteArray,order:String):ByteArray {
+        if(packet.size<9 || packet[2]!=0x07.toByte()) return packet
+        val logical=mapOf('R' to packet[3], 'G' to packet[4], 'B' to packet[5])
+        val out=packet.copyOf()
+        out[3]=logical[order[0]] ?: packet[3]
+        out[4]=logical[order[1]] ?: packet[4]
+        out[5]=logical[order[2]] ?: packet[5]
+        return out
+    }
     private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x03,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
-        targets.forEach{pending.add(it to packet.copyOf())}
+        targets.forEach{pending.add(it to applyChannelOrder(packet,it.channelOrder).copyOf())}
         sendNext()
         say("Команда поставлена в очередь для устройств: ${targets.size}")
     }
