@@ -28,6 +28,16 @@ class MainActivity : Activity() {
     private lateinit var wheel: ColorWheel
     private lateinit var favoriteList: LinearLayout
     private var brightness = 100
+    private var effectSpeed = 50
+    private var diySteps = 30
+    private var diyPeriod = 10
+    private val diyColors = mutableListOf(0xFFFF3030.toInt(),0xFFFFB52E.toInt(),0xFF35D978.toInt(),0xFF348CFF.toInt(),0xFFBD63FF.toInt())
+    private var diyRunning = false
+    private var diyStarted = 0L
+    private var diyRunnable: Runnable? = null
+    private lateinit var diyPalette: LinearLayout
+    private lateinit var diyStatus: TextView
+    private lateinit var diyPresetList: LinearLayout
     private var liveRunnable = Runnable { broadcast(colorPacket(rgb[0]*brightness/100,rgb[1]*brightness/100,rgb[2]*brightness/100)) }
     private lateinit var prefs: android.content.SharedPreferences
     private val rgb = intArrayOf(255,255,255)
@@ -171,9 +181,7 @@ class MainActivity : Activity() {
         body.addView(effects)
 
         body.addView(sectionTitle("Дополнительно", "DIY, скорость и яркость эффектов"))
-        val note = card()
-        note.addView(text("Эти параметры используют отдельную команду контроллера. Формат и диапазоны пока не подтверждены для DMX-03, поэтому приложение не отправляет экспериментальные пакеты.",13,Color.rgb(232,190,126)))
-        body.addView(note, margin(-1,-2,0,0,0,20))
+        buildDiySection(body)
 
         body.addView(sectionTitle("Журнал соединения", "Последние события BLE"))
         val logCard = card()
@@ -248,7 +256,7 @@ class MainActivity : Activity() {
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean {
             if(e.action==android.view.MotionEvent.ACTION_DOWN || e.action==android.view.MotionEvent.ACTION_MOVE) {
                 val size=kotlin.math.min(width,height).toFloat(); val left=(width-size)/2; val top=(height-size)/2
-                val dx=(e.x-left-size/2)*300/size; val dy=(e.y-top-size/2)*300/size
+                val dx=((e.x-left-size/2)*300/size).toDouble(); val dy=((e.y-top-size/2)*300/size).toDouble()
                 val dist=kotlin.math.min(147.0,kotlin.math.sqrt(dx*dx+dy*dy))
                 val hue=((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat()
                 onPick?.invoke(Color.HSVToColor(floatArrayOf(hue,(dist/147).toFloat(),1f))); return true
@@ -256,6 +264,150 @@ class MainActivity : Activity() {
             return true
         }
     }
+
+
+    private fun buildDiySection(body: LinearLayout) {
+        val c=card()
+        c.addView(sectionTitle("Свой RGB DIY","Анимации строятся из собственной палитры, не из заводских эффектов"))
+        val countLabel=text("Количество цветов: ${diyColors.size}",13,Color.WHITE,true); c.addView(countLabel)
+        val count=SeekBar(this).apply {
+            max=8; progress=diyColors.size-2
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
+                    if(!user)return
+                    val n=v+2
+                    while(diyColors.size<n)diyColors.add(Color.WHITE)
+                    while(diyColors.size>n)diyColors.removeAt(diyColors.lastIndex)
+                    countLabel.text="Количество цветов: $n"; renderDiyPalette()
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        }; c.addView(count)
+        diyPalette=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }; c.addView(diyPalette); renderDiyPalette()
+        val name=EditText(this).apply { hint="Название RGB-пресета"; setSingleLine(true); setTextColor(Color.WHITE) }; c.addView(name)
+        c.addView(button("Сохранить пресет",false){ saveDiyPreset(name.text.toString()) })
+        diyPresetList=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }; c.addView(diyPresetList); renderDiyPresets()
+        c.addView(text("Плавность перехода: 1–30",13,Color.WHITE,true))
+        c.addView(SeekBar(this).apply { max=29; progress=29; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){diySteps=v+1}
+            override fun onStartTrackingTouch(s:SeekBar?){}; override fun onStopTrackingTouch(s:SeekBar?){}
+        }) })
+        c.addView(text("Длительность полного перехода: 0,2–4,0 с",13,Color.WHITE,true))
+        c.addView(SeekBar(this).apply { max=38; progress=8; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){diyPeriod=v+2}
+            override fun onStartTrackingTouch(s:SeekBar?){}; override fun onStopTrackingTouch(s:SeekBar?){}
+        }) })
+        val grid=GridLayout(this).apply { columnCount=2 }
+        listOf("Прыжки" to "jump","Плавный переход" to "fade","Дыхание" to "breathe","Мерцание" to "strobe").forEach { p ->
+            grid.addView(button(p.first,false){startDiy(p.second)},GridLayout.LayoutParams().apply {
+                width=0;height=dp(46);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f);setMargins(dp(3),dp(3),dp(3),dp(3))
+            })
+        }; c.addView(grid)
+        c.addView(button("Стоп",false){stopDiy()})
+        diyStatus=text("Палитра готова. Подключи контроллер и выбери эффект.",12,muted); c.addView(diyStatus)
+        body.addView(c,margin(-1,-2,0,0,0,20))
+        val speed=card()
+        speed.addView(sectionTitle("Скорость встроенного эффекта","Отдельная команда 0x02, диапазон 1–100%"))
+        val label=text("50%",13,Color.WHITE,true); speed.addView(label)
+        speed.addView(SeekBar(this).apply { max=99; progress=49; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){effectSpeed=v+1;label.text="$effectSpeed%"}
+            override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}
+        }) })
+        speed.addView(button("Применить скорость",true){
+            broadcast(byteArrayOf(0x7B,0xFF.toByte(),0x02,effectSpeed.toByte(),0xFF.toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xBF.toByte()))
+            say("Отправлена скорость: $effectSpeed%")
+        })
+        body.addView(speed,margin(-1,-2,0,0,0,20))
+    }
+
+    private fun renderDiyPalette() {
+        if(!::diyPalette.isInitialized)return
+        diyPalette.removeAllViews()
+        diyColors.forEachIndexed { i,color ->
+            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            row.addView(text("Цвет ${i+1}",13,muted),LinearLayout.LayoutParams(dp(75),-2))
+            row.addView(View(this).apply{background=rounded(color,8)},LinearLayout.LayoutParams(dp(40),dp(34)))
+            row.addView(button("Изменить",false){showDiyColorPicker(i)})
+            diyPalette.addView(row,margin(-1,-2,0,3,0,3))
+        }
+    }
+
+    private fun showDiyColorPicker(index:Int) {
+        val v=intArrayOf(Color.red(diyColors[index]),Color.green(diyColors[index]),Color.blue(diyColors[index]))
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        val preview=View(this).apply{background=rounded(Color.rgb(v[0],v[1],v[2]),10)}
+        box.addView(preview,LinearLayout.LayoutParams(-1,dp(40)))
+        val names=arrayOf("Красный","Зелёный","Синий")
+        for(i in 0..2){box.addView(text(names[i],12,muted));box.addView(SeekBar(this).apply{
+            max=255;progress=v[i]
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(s:SeekBar?,n:Int,user:Boolean){v[i]=n;preview.background=rounded(Color.rgb(v[0],v[1],v[2]),10)}
+                override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}
+            })
+        })}
+        AlertDialog.Builder(this).setTitle("Цвет ${index+1}").setView(box)
+            .setPositiveButton("Сохранить"){_,_->diyColors[index]=Color.rgb(v[0],v[1],v[2]);renderDiyPalette()}
+            .setNegativeButton("Отмена",null).show()
+    }
+
+    private fun saveDiyPreset(raw:String) {
+        val arr=org.json.JSONArray(prefs.getString("diy_presets","[]")?:"[]")
+        arr.put(org.json.JSONObject().put("name",raw.trim().ifBlank{"Пресет ${arr.length()+1}"})
+            .put("colors",org.json.JSONArray(diyColors)).put("steps",diySteps).put("period",diyPeriod))
+        prefs.edit().putString("diy_presets",arr.toString()).apply();renderDiyPresets();say("RGB-пресет сохранён")
+    }
+
+    private fun renderDiyPresets() {
+        if(!::diyPresetList.isInitialized)return
+        diyPresetList.removeAllViews()
+        val arr=org.json.JSONArray(prefs.getString("diy_presets","[]")?:"[]")
+        for(i in 0 until arr.length()){
+            val item=arr.optJSONObject(i)?:continue
+            val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+            row.addView(button(item.optString("name","Пресет"),false){
+                val a=item.optJSONArray("colors")?:return@button
+                diyColors.clear();for(j in 0 until a.length())diyColors.add(a.optInt(j,Color.WHITE))
+                diySteps=item.optInt("steps",30).coerceIn(1,30);diyPeriod=item.optInt("period",10).coerceIn(2,40)
+                renderDiyPalette();say("Загружен пресет")
+            },LinearLayout.LayoutParams(0,dp(42),1f))
+            row.addView(button("×",false){
+                val next=org.json.JSONArray();for(j in 0 until arr.length())if(j!=i)next.put(arr.getJSONObject(j))
+                prefs.edit().putString("diy_presets",next.toString()).apply();renderDiyPresets()
+            });diyPresetList.addView(row)
+        }
+    }
+
+    private fun startDiy(kind:String) {
+        stopDiy()
+        if(remotes.values.none{it.selected&&it.connected&&it.ch!=null}){diyStatus.text="Сначала подключи контроллер.";return}
+        diyRunning=true;diyStarted=System.currentTimeMillis()
+        val step=diyPeriod*100L
+        val interval=when(kind){"fade","breathe"->maxOf(35L,160L-diySteps*4L);"strobe"->maxOf(180L,step/2L);else->step}
+        diyStatus.text="Работает: $kind. Отправка RGB по BLE."
+        val task=object:Runnable{
+            override fun run(){
+                if(!diyRunning)return
+                val colors=diyColors.toList();if(colors.isEmpty())return
+                val elapsed=System.currentTimeMillis()-diyStarted
+                val index=((elapsed/step)%colors.size).toInt();val phase=(elapsed%step).toFloat()/step
+                val color=when(kind){
+                    "jump"->colors[index]
+                    "strobe"->if((elapsed/interval)%2L==0L)colors[((elapsed/interval)%colors.size).toInt()] else Color.BLACK
+                    "fade"->mixDiyColor(colors[index],colors[(index+1)%colors.size],phase)
+                    else->mixDiyColor(Color.BLACK,colors[index],((1.0-kotlin.math.cos(phase*Math.PI*2))/2.0).toFloat())
+                }
+                broadcast(colorPacket(Color.red(color)*brightness/100,Color.green(color)*brightness/100,Color.blue(color)*brightness/100))
+                handler.postDelayed(this,interval)
+            }
+        };diyRunnable=task;task.run()
+    }
+
+    private fun mixDiyColor(a:Int,b:Int,t:Float):Int{
+        fun ch(x:Int,y:Int)=(x+(y-x)*t).toInt().coerceIn(0,255)
+        return Color.rgb(ch(Color.red(a),Color.red(b)),ch(Color.green(a),Color.green(b)),ch(Color.blue(a),Color.blue(b)))
+    }
+    private fun stopDiy(){diyRunning=false;diyRunnable?.let{handler.removeCallbacks(it)};diyRunnable=null;if(::diyStatus.isInitialized)diyStatus.text="Остановлено."}
 
     private fun dp(v:Int)= (v*resources.displayMetrics.density+0.5f).toInt()
     private fun margin(w:Int,h:Int,left:Int,top:Int,right:Int,bottom:Int)=LinearLayout.LayoutParams(w,h).apply {
