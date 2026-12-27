@@ -25,6 +25,10 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var log: TextView
     private lateinit var rgbPreview: View
+    private lateinit var wheel: ColorWheel
+    private lateinit var favoriteList: LinearLayout
+    private var brightness = 100
+    private var liveRunnable = Runnable { broadcast(colorPacket(rgb[0]*brightness/100,rgb[1]*brightness/100,rgb[2]*brightness/100)) }
     private lateinit var prefs: android.content.SharedPreferences
     private val rgb = intArrayOf(255,255,255)
     private val handler = Handler(Looper.getMainLooper())
@@ -84,8 +88,45 @@ class MainActivity : Activity() {
 
         body.addView(sectionTitle("Цвет и яркость", "Настрой RGB и отправь цвет выбранным устройствам"))
         val colorCard = card()
-        rgbPreview = View(this).apply { background = rounded(Color.WHITE, 16) }
-        colorCard.addView(rgbPreview, LinearLayout.LayoutParams(-1,dp(62)))
+        rgbPreview = View(this).apply { background = rounded(Color.rgb(rgb[0],rgb[1],rgb[2]), 16) }
+        colorCard.addView(rgbPreview, LinearLayout.LayoutParams(-1,dp(48)))
+        wheel = ColorWheel(this).apply { onPick = { c -> setRgb(Color.red(c),Color.green(c),Color.blue(c),true) } }
+        colorCard.addView(wheel, LinearLayout.LayoutParams(-1,dp(270)))
+        colorCard.addView(text("Уровень цвета",13,Color.WHITE,true))
+        val bright = SeekBar(this).apply {
+            max=100; progress=100
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
+                    brightness=v; updateColorPreview(); if(user) queueLiveColor()
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        }
+        colorCard.addView(bright)
+        colorCard.addView(sectionTitle("Готовые цвета","Нажми для моментального применения"))
+        val presetGrid = GridLayout(this).apply { columnCount=4 }
+        val presetData = arrayOf(
+            "Красный" to 0xFFFF3030.toInt(),"Оранжевый" to 0xFFFF9D24.toInt(),
+            "Жёлтый" to 0xFFFFE34B.toInt(),"Зелёный" to 0xFF36D978.toInt(),
+            "Синий" to 0xFF348CFF.toInt(),"Фиолетовый" to 0xFFBD63FF.toInt(),
+            "Розовый" to 0xFFFF65B5.toInt(),"Белый" to Color.WHITE,
+            "Бирюза" to 0xFF7FFFE5.toInt(),"Тёплый" to 0xFFFFC5A0.toInt(),
+            "Холодный" to 0xFF7893B8.toInt(),"Выкл." to Color.BLACK
+        )
+        presetData.forEach { p ->
+            val b = button(p.first,false) { setRgb(Color.red(p.second),Color.green(p.second),Color.blue(p.second),true) }
+            presetGrid.addView(b,GridLayout.LayoutParams().apply {
+                width=0; height=dp(42); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
+                setMargins(dp(3),dp(3),dp(3),dp(3))
+            })
+        }
+        colorCard.addView(presetGrid)
+        colorCard.addView(sectionTitle("Избранное","Долгое нажатие удаляет сохранённый цвет"))
+        favoriteList = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        colorCard.addView(favoriteList)
+        colorCard.addView(button("＋ Сохранить цвет",false) { saveFavorite() })
+        renderFavorites()
         val labels = arrayOf("Красный","Зелёный","Синий")
         for (i in 0..2) {
             val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -95,7 +136,7 @@ class MainActivity : Activity() {
                 setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
                         rgb[i]=v
-                        rgbPreview.background = rounded(Color.rgb(rgb[0],rgb[1],rgb[2]),16)
+                        updateColorPreview(); if(user) queueLiveColor()
                     }
                     override fun onStartTrackingTouch(s:SeekBar?) {}
                     override fun onStopTrackingTouch(s:SeekBar?) {}
@@ -104,16 +145,14 @@ class MainActivity : Activity() {
             line.addView(seek, LinearLayout.LayoutParams(0,dp(38),1f))
             colorCard.addView(line, margin(-1,-2,0,8,0,0))
         }
-        colorCard.addView(button("Применить цвет", true) {
-            broadcast(colorPacket(rgb[0],rgb[1],rgb[2]))
-        }, margin(-1,dp(48),0,12,0,0))
+        colorCard.addView(text("Изменения цвета отправляются автоматически в выбранную группу.",12,muted))
         body.addView(colorCard, margin(-1,-2,0,0,0,20))
 
         body.addView(sectionTitle("Встроенные эффекты", "23 режима, встроенных в контроллер"))
-        val names = arrayOf("Цветовой переход","Прыжки цвета","Градиент","Вспышки","Дыхание")
+        val names = arrayOf("Трёхцветный прыжок","Семицветный прыжок","Трёхцветный градиент","Равномерный градиент","Красный градиент","Зелёный градиент","Синий градиент","Жёлтый градиент","Голубой градиент","Фиолетовый градиент","Белый градиент","Градиент красный → зелёный","Градиент красный → синий","Градиент зелёный → синий","Семицветная вспышка","Красная вспышка","Зелёная вспышка","Синяя вспышка","Жёлтая вспышка","Голубая вспышка","Фиолетовая вспышка","Белая вспышка","Дыхание семи цветов")
         val effects = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (id in 135..157) {
-            val name = if (id-135 < names.size) names[id-135] else "Световой режим"
+            val name = names[id-135]
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -142,6 +181,80 @@ class MainActivity : Activity() {
         logCard.addView(log)
         body.addView(logCard)
         askPermissions()
+    }
+
+
+    private fun setRgb(r:Int,g:Int,b:Int,send:Boolean) {
+        rgb[0]=r; rgb[1]=g; rgb[2]=b
+        updateColorPreview()
+        if(send) queueLiveColor()
+    }
+    private fun updateColorPreview() {
+        rgbPreview.background=rounded(Color.rgb(rgb[0]*brightness/100,rgb[1]*brightness/100,rgb[2]*brightness/100),16)
+        if(::wheel.isInitialized) wheel.setMarker(Color.rgb(rgb[0],rgb[1],rgb[2]))
+    }
+    private fun queueLiveColor() {
+        handler.removeCallbacks(liveRunnable)
+        handler.postDelayed(liveRunnable,110)
+    }
+    private fun saveFavorite() {
+        val arr=org.json.JSONArray(prefs.getString("favorites","[]") ?: "[]")
+        val hex=String.format("#%06X",0xFFFFFF and Color.rgb(rgb[0],rgb[1],rgb[2]))
+        for(i in 0 until arr.length()) if(arr.optString(i)==hex) { say("Цвет уже сохранён"); return }
+        arr.put(hex); prefs.edit().putString("favorites",arr.toString()).apply(); renderFavorites()
+    }
+    private fun renderFavorites() {
+        if(!::favoriteList.isInitialized) return
+        favoriteList.removeAllViews()
+        val arr=org.json.JSONArray(prefs.getString("favorites","[]") ?: "[]")
+        for(i in 0 until arr.length()) {
+            val value=arr.optString(i)
+            val c=try { Color.parseColor(value) } catch(e:Exception) { Color.WHITE }
+            val v=View(this).apply {
+                background=GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(c); setStroke(dp(1),Color.WHITE) }
+                setOnClickListener { setRgb(Color.red(c),Color.green(c),Color.blue(c),true) }
+                setOnLongClickListener {
+                    val next=org.json.JSONArray()
+                    for(j in 0 until arr.length()) if(j!=i) next.put(arr.optString(j))
+                    prefs.edit().putString("favorites",next.toString()).apply(); renderFavorites(); true
+                }
+            }
+            favoriteList.addView(v,LinearLayout.LayoutParams(dp(36),dp(36)).apply { setMargins(dp(4),dp(4),dp(4),dp(4)) })
+        }
+    }
+    private inner class ColorWheel(ctx:android.content.Context):View(ctx) {
+        var onPick:((Int)->Unit)?=null
+        private val paint=android.graphics.Paint(3)
+        private val bitmap=android.graphics.Bitmap.createBitmap(300,300,android.graphics.Bitmap.Config.ARGB_8888)
+        private var marker=Color.RED
+        init {
+            val pixels=IntArray(90000)
+            for(y in 0 until 300) for(x in 0 until 300) {
+                val dx=x-150.0; val dy=y-150.0; val d=kotlin.math.sqrt(dx*dx+dy*dy)
+                pixels[y*300+x]=if(d<=147) Color.HSVToColor(floatArrayOf(((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat(),(d/147).toFloat(),1f)) else Color.TRANSPARENT
+            }
+            bitmap.setPixels(pixels,0,300,0,0,300,300)
+        }
+        fun setMarker(c:Int) { marker=c; invalidate() }
+        override fun onDraw(canvas:android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val size=kotlin.math.min(width,height).toFloat(); val left=(width-size)/2; val top=(height-size)/2
+            canvas.drawBitmap(bitmap,null,android.graphics.RectF(left,top,left+size,top+size),paint)
+            val hsv=FloatArray(3); Color.colorToHSV(marker,hsv); val a=hsv[0]*Math.PI/180
+            val rad=hsv[1]*147*size/300; val x=left+size/2+kotlin.math.cos(a)*rad; val y=top+size/2+kotlin.math.sin(a)*rad
+            paint.color=Color.WHITE; paint.style=android.graphics.Paint.Style.STROKE; paint.strokeWidth=dp(3).toFloat()
+            canvas.drawCircle(x.toFloat(),y.toFloat(),dp(9).toFloat(),paint); paint.style=android.graphics.Paint.Style.FILL
+        }
+        override fun onTouchEvent(e:android.view.MotionEvent):Boolean {
+            if(e.action==android.view.MotionEvent.ACTION_DOWN || e.action==android.view.MotionEvent.ACTION_MOVE) {
+                val size=kotlin.math.min(width,height).toFloat(); val left=(width-size)/2; val top=(height-size)/2
+                val dx=(e.x-left-size/2)*300/size; val dy=(e.y-top-size/2)*300/size
+                val dist=kotlin.math.min(147.0,kotlin.math.sqrt(dx*dx+dy*dy))
+                val hue=((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat()
+                onPick?.invoke(Color.HSVToColor(floatArrayOf(hue,(dist/147).toFloat(),1f))); return true
+            }
+            return true
+        }
     }
 
     private fun dp(v:Int)= (v*resources.displayMetrics.density+0.5f).toInt()
