@@ -394,7 +394,7 @@ class MainActivity : Activity() {
 
     private fun buildDiySection(body: LinearLayout) {
         val c=card()
-        c.addView(sectionTitle("Свой RGB DIY","Анимации строятся из собственной палитры, не из заводских эффектов"))
+        c.addView(sectionTitle("Свой RGB DIY","Анимации генерируются телефоном и передаются как RGB-кадры по BLE. Неподтверждённые DIY-команды контроллера не используются."))
         val countLabel=text("Количество цветов: ${diyColors.size}",13,Color.WHITE,true); c.addView(countLabel)
         val count=SeekBar(this).apply {
             max=8; progress=diyColors.size-2
@@ -425,7 +425,7 @@ class MainActivity : Activity() {
             override fun onStartTrackingTouch(s:SeekBar?){}; override fun onStopTrackingTouch(s:SeekBar?){}
         }) })
         val grid=GridLayout(this).apply { columnCount=2 }
-        listOf("Прыжки" to "jump","Плавный переход" to "fade","Дыхание" to "breathe","Мерцание" to "strobe").forEach { p ->
+        listOf("Прыжки" to "jump","Плавный переход" to "fade","Дыхание" to "breathe","Мерцание" to "strobe","Радуга" to "rainbow").forEach { p ->
             grid.addView(button(p.first,false){startDiy(p.second)},GridLayout.LayoutParams().apply {
                 width=0;height=dp(46);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f);setMargins(dp(3),dp(3),dp(3),dp(3))
             })
@@ -534,7 +534,7 @@ class MainActivity : Activity() {
         if(remotes.values.none{it.selected&&it.connected&&it.ch!=null}){diyStatus.text="Сначала подключи контроллер.";return}
         diyRunning=true;diyStarted=System.currentTimeMillis()
         val step=diyPeriod*100L
-        val interval=when(kind){"fade","breathe"->maxOf(35L,160L-diySteps*4L);"strobe"->maxOf(180L,step/2L);else->step}
+        val interval=when(kind){"fade","breathe"->maxOf(35L,160L-diySteps*4L);"rainbow"->50L;"strobe"->maxOf(180L,step/2L);else->step}
         diyStatus.text="Работает: $kind. Отправка RGB по BLE."
         val task=object:Runnable{
             override fun run(){
@@ -546,6 +546,7 @@ class MainActivity : Activity() {
                     "jump"->colors[index]
                     "strobe"->if((elapsed/interval)%2L==0L)colors[((elapsed/interval)%colors.size).toInt()] else Color.BLACK
                     "fade"->mixDiyColor(colors[index],colors[(index+1)%colors.size],phase)
+                    "rainbow"->Color.HSVToColor(floatArrayOf(((elapsed%(diyPeriod*1000L))*360f/(diyPeriod*1000L)).coerceIn(0f,359.9f),1f,1f))
                     else->mixDiyColor(Color.BLACK,colors[index],((1.0-kotlin.math.cos(phase*Math.PI*2))/2.0).toFloat())
                 }
                 broadcast(colorPacket(Color.red(color)*brightness/100,Color.green(color)*brightness/100,Color.blue(color)*brightness/100))
