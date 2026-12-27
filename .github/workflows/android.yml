@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    environment: ANDROID_KEYSTORE_BASE64
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
