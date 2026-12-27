@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var scanCallback: ScanCallback? = null
     private var busy = false
-    private val pending = ArrayDeque<Pair<Remote, ByteArray>>()
+    private val pending = java.util.ArrayDeque<Pair<Remote, ByteArray>>()
     private val bg = Color.rgb(10, 14, 24)
     private val panel = Color.rgb(23, 30, 45)
     private val muted = Color.rgb(151, 164, 185)
@@ -118,7 +118,7 @@ class MainActivity : Activity() {
         }
         colorCard.addView(bright)
         colorCard.addView(sectionTitle("Готовые цвета","Нажми для моментального применения"))
-        val presetGrid = GridLayout(this).apply { columnCount=3 }
+        val presetGrid = GridLayout(this).apply { columnCount=6 }
         val presetData = arrayOf(
             "Красный" to 0xFFFF3030.toInt(),"Оранжевый" to 0xFFFF9D24.toInt(),
             "Жёлтый" to 0xFFFFE34B.toInt(),"Зелёный" to 0xFF36D978.toInt(),
@@ -128,19 +128,14 @@ class MainActivity : Activity() {
             "Холодный" to 0xFF7893B8.toInt(),"Выкл." to Color.BLACK
         )
         presetData.forEach { p ->
-            val swatch = LinearLayout(this).apply {
-                orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER
-                background=rounded(p.second,14); setPadding(dp(4),dp(8),dp(4),dp(8))
+            val swatch = View(this).apply {
+                background=rounded(p.second,9)
+                contentDescription=p.first
                 setOnClickListener { setRgb(Color.red(p.second),Color.green(p.second),Color.blue(p.second),true) }
             }
-            val dot = View(this).apply {
-                background=GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(p.second); setStroke(dp(2),Color.WHITE) }
-            }
-            swatch.addView(dot,LinearLayout.LayoutParams(dp(30),dp(30)))
-            swatch.addView(text(p.first,11,if(p.second==Color.WHITE || p.second==0xFFFFE34B.toInt()) Color.BLACK else Color.WHITE,true))
             presetGrid.addView(swatch,GridLayout.LayoutParams().apply {
-                width=0; height=dp(76); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
-                setMargins(dp(4),dp(4),dp(4),dp(4))
+                width=0; height=dp(34); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
+                setMargins(dp(3),dp(3),dp(3),dp(3))
             })
         }
         colorCard.addView(presetGrid)
@@ -529,7 +524,7 @@ class MainActivity : Activity() {
             top.addView(names,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(button("✎",false) { rename(r) })
             row.addView(top)
-            row.addView(text("Порядок цветовых каналов",12,muted),margin(-1,-2,0,8,0,0))
+            row.addView(text("Каналы",11,muted),margin(-1,-2,0,3,0,0))
             val orders = arrayOf("RGB","RBG","GRB","GBR","BRG","BGR")
             val orderSpinner = Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, orders)
@@ -540,13 +535,17 @@ class MainActivity : Activity() {
                         val selectedOrder=orders[position]
                         if(r.channelOrder!=selectedOrder) {
                             r.channelOrder=selectedOrder
-                            say("Для " + r.displayName + " установлен порядок " + selectedOrder)
+                            if(r.connected && r.ch!=null && r.selected) {
+                                pending.add(r to applyChannelOrder(colorPacket(rgb[0]*brightness/100,rgb[1]*brightness/100,rgb[2]*brightness/100),selectedOrder))
+                                handler.post { sendNext() }
+                            }
+                            say("Для " + r.displayName + " установлен порядок " + selectedOrder + " · текущий цвет применён")
                         }
                     }
                 }
             }
-            row.addView(orderSpinner,margin(-1,dp(44),0,0,0,0))
-            row.addView(button(if(r.connected) "Подключено" else "Подключить",r.connected) { connect(r.device) },margin(-1,dp(40),0,8,0,0))
+            row.addView(orderSpinner,margin(-1,dp(38),0,0,0,0))
+            if(!r.connected) row.addView(button("Подключить",true) { connect(r.device) },margin(-1,dp(38),0,6,0,0))
             list.addView(row,margin(-1,-2,0,0,0,9))
         }
         if(::status.isInitialized) status.text="Устройств: ${remotes.size}     •     На связи: ${remotes.values.count{it.connected}}"
@@ -567,7 +566,7 @@ class MainActivity : Activity() {
                     say(if(r.ch!=null) "Подключён ${r.displayName}, FFE1 готова" else "FFE0/FFE1 не найдены")
                     runOnUiThread{render()}
                 }
-                override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int) { busy=false; sendNext() }
+                override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int) { handler.post { busy=false; sendNext() } }
             },BluetoothDevice.TRANSPORT_LE)
             render()
         } catch(e:Exception) { say("Подключение: ${e.message}") }
@@ -586,16 +585,22 @@ class MainActivity : Activity() {
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
+        if(packet.size>2 && packet[2]==0x07.toByte()) {
+            val it = pending.iterator()
+            while(it.hasNext()) { val queued=it.next(); if(queued.second.size>2 && queued.second[2]==0x07.toByte()) it.remove() }
+        }
         targets.forEach{pending.add(it to applyChannelOrder(packet,it.channelOrder).copyOf())}
-        sendNext()
+        handler.post { sendNext() }
         say("Команда поставлена в очередь для устройств: ${targets.size}")
     }
     @Suppress("DEPRECATION")
     private fun sendNext() {
-        if(busy||pending.isEmpty()) return
-        val (r,data)=pending.removeFirst()
-        val g=r.gatt ?: return sendNext()
-        val c=r.ch ?: return sendNext()
+        if(busy) return
+        val next = try { pending.pollFirst() } catch (_:Exception) { null } ?: return
+        val r = next.first
+        val data = next.second
+        val g=r.gatt ?: run { handler.post { sendNext() }; return }
+        val c=r.ch ?: run { handler.post { sendNext() }; return }
         try {
             c.value=data
             c.writeType=if(c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
