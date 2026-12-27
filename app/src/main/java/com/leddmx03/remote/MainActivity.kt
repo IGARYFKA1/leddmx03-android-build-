@@ -206,17 +206,18 @@ class MainActivity : Activity() {
         val arr=org.json.JSONArray(prefs.getString("favorites","[]") ?: "[]")
         for(i in 0 until arr.length()) {
             val value=arr.optString(i)
-            val c=try { Color.parseColor(value) } catch(e:Exception) { Color.WHITE }
-            val v=View(this).apply {
-                background=GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(c); setStroke(dp(1),Color.WHITE) }
-                setOnClickListener { setRgb(Color.red(c),Color.green(c),Color.blue(c),true) }
+            val color=try { Color.parseColor(value) } catch(e:Exception) { Color.WHITE }
+            val swatch=View(this).apply {
+                background=rounded(color,7)
+                contentDescription=value
+                setOnClickListener { setRgb(Color.red(color),Color.green(color),Color.blue(color),true) }
                 setOnLongClickListener {
                     val next=org.json.JSONArray()
                     for(j in 0 until arr.length()) if(j!=i) next.put(arr.optString(j))
                     prefs.edit().putString("favorites",next.toString()).apply(); renderFavorites(); true
                 }
             }
-            favoriteList.addView(v,LinearLayout.LayoutParams(dp(36),dp(36)).apply { setMargins(dp(4),dp(4),dp(4),dp(4)) })
+            favoriteList.addView(swatch,LinearLayout.LayoutParams(dp(36),dp(36)).apply { setMargins(dp(4),dp(4),dp(4),dp(4)) })
         }
     }
     private inner class ColorWheel(ctx:android.content.Context):View(ctx) {
@@ -412,23 +413,52 @@ class MainActivity : Activity() {
     }
 
     private fun showDiyColorPicker(index:Int) {
-        val v=intArrayOf(Color.red(diyColors[index]),Color.green(diyColors[index]),Color.blue(diyColors[index]))
-        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
-        val preview=View(this).apply{background=rounded(Color.rgb(v[0],v[1],v[2]),10)}
-        box.addView(preview,LinearLayout.LayoutParams(-1,dp(40)))
-        val names=arrayOf("Красный","Зелёный","Синий")
-        for(i in 0..2){box.addView(text(names[i],12,muted));box.addView(SeekBar(this).apply{
-            max=255;progress=v[i]
-            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-                override fun onProgressChanged(s:SeekBar?,n:Int,user:Boolean){v[i]=n;preview.background=rounded(Color.rgb(v[0],v[1],v[2]),10)}
-                override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}
-            })
-        })}
-        AlertDialog.Builder(this).setTitle("Цвет ${index+1}").setView(box)
-            .setPositiveButton("Сохранить"){_,_->diyColors[index]=Color.rgb(v[0],v[1],v[2]);renderDiyPalette()}
+        val current=intArrayOf(Color.red(diyColors[index]),Color.green(diyColors[index]),Color.blue(diyColors[index]))
+        var chosen=Color.rgb(current[0],current[1],current[2])
+        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(8),dp(18),dp(8)) }
+        val preview=View(this).apply { background=rounded(chosen,10) }
+        box.addView(preview,LinearLayout.LayoutParams(-1,dp(42)))
+        val picker=ColorWheel(this).apply {
+            setMarker(chosen)
+            onPick={color->chosen=color;current[0]=Color.red(color);current[1]=Color.green(color);current[2]=Color.blue(color);preview.background=rounded(color,10)}
+        }
+        box.addView(picker,LinearLayout.LayoutParams(-1,dp(230)))
+        val labels=arrayOf("Красный","Зелёный","Синий")
+        val sliders=ArrayList<SeekBar>()
+        for(i in 0..2) {
+            box.addView(text(labels[i],12,muted))
+            val seek=SeekBar(this).apply {
+                max=255;progress=current[i]
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(view:SeekBar?,value:Int,user:Boolean) {
+                        current[i]=value;chosen=Color.rgb(current[0],current[1],current[2])
+                        preview.background=rounded(chosen,10);picker.setMarker(chosen)
+                    }
+                    override fun onStartTrackingTouch(view:SeekBar?){}
+                    override fun onStopTrackingTouch(view:SeekBar?){}
+                })
+            }
+            sliders.add(seek);box.addView(seek)
+        }
+        val saved=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,dp(8),0,dp(4)) }
+        val fav=org.json.JSONArray(prefs.getString("favorites","[]")?:"[]")
+        for(i in 0 until fav.length()) {
+            val color=try { Color.parseColor(fav.optString(i)) } catch(e:Exception) { Color.WHITE }
+            val swatch=View(this).apply {
+                background=rounded(color,7)
+                setOnClickListener {
+                    chosen=color;current[0]=Color.red(color);current[1]=Color.green(color);current[2]=Color.blue(color)
+                    preview.background=rounded(color,10);picker.setMarker(color)
+                    for(k in 0..2) sliders[k].progress=current[k]
+                }
+            }
+            saved.addView(swatch,LinearLayout.LayoutParams(dp(34),dp(34)).apply { setMargins(dp(3),dp(3),dp(3),dp(3)) })
+        }
+        if(fav.length()>0) { box.addView(text("Сохранённые цвета · нажми для выбора",12,muted));box.addView(saved) }
+        AlertDialog.Builder(this).setTitle("Цвет "+(index+1)).setView(box)
+            .setPositiveButton("Сохранить") { _,_->diyColors[index]=chosen;renderDiyPalette() }
             .setNegativeButton("Отмена",null).show()
     }
-
     private fun saveDiyPreset(raw:String) {
         val arr=org.json.JSONArray(prefs.getString("diy_presets","[]")?:"[]")
         arr.put(org.json.JSONObject().put("name",raw.trim().ifBlank{"Пресет ${arr.length()+1}"})
