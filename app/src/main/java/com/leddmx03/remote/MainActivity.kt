@@ -264,11 +264,11 @@ class MainActivity : Activity() {
         return out
     }
     private fun effectFamily(source:String):String {
-        return source.replace(Regex("^(Forward|Backward|Open|Close)\\s+","IGNORE_CASE"),"")
-            .replace(Regex("\\b(?:7|6)\\s*COLORS?\\b","IGNORE_CASE")," ")
-            .replace(Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b","IGNORE_CASE")," ")
-            .replace(Regex("\\s+ON\\s+","IGNORE_CASE")," фон ")
-            .replace(Regex("\\bфон\\b","IGNORE_CASE")," ")
+        return source.replace(Regex("^(Forward|Backward|Open|Close)\\s+",RegexOption.IGNORE_CASE),"")
+            .replace(Regex("\\b(?:7|6)\\s*COLORS?\\b",RegexOption.IGNORE_CASE)," ")
+            .replace(Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b",RegexOption.IGNORE_CASE)," ")
+            .replace(Regex("\\s+ON\\s+",RegexOption.IGNORE_CASE)," фон ")
+            .replace(Regex("\\bфон\\b",RegexOption.IGNORE_CASE)," ")
             .replace(Regex("\\s+")," ").trim().ifBlank { "Прочие эффекты" }
     }
     private data class EffectParts(val direction:String,val palette:String,val background:String)
@@ -276,10 +276,10 @@ class MainActivity : Activity() {
         val src=e.source
         val direction=when { src.startsWith("Forward",true)->"Вперёд";src.startsWith("Backward",true)->"Назад";src.startsWith("Open",true)->"Открытие";src.startsWith("Close",true)->"Закрытие";else->"Обычный" }
         val names=mapOf("RD" to "Красный","GN" to "Зелёный","BU" to "Синий","YE" to "Жёлтый","CN" to "Бирюзовый","VT" to "Фиолетовый","WH" to "Белый","BK" to "Чёрный")
-        val before=src.replace(Regex("\\s+ON\\s+[A-Z]{2}\\s*$","IGNORE_CASE"),"")
-        val codes=Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b","IGNORE_CASE").findAll(before).map{it.value.uppercase()}.toList()
+        val before=src.replace(Regex("\\s+ON\\s+[A-Z]{2}\\s*$",RegexOption.IGNORE_CASE),"")
+        val codes=Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b",RegexOption.IGNORE_CASE).findAll(before).map{it.value.uppercase()}.toList()
         val palette=when { codes.isNotEmpty()->codes.map{names[it]?:it}.joinToString(" + ");src.contains("6 Colors",true)->"6 цветов";src.contains("7 Colors",true)->"7 цветов";else->"7 цветов" }
-        val bgCode=Regex("\\s+ON\\s+([A-Z]{2})\\s*$","IGNORE_CASE").find(src)?.groupValues?.get(1)?.uppercase()
+        val bgCode=Regex("\\s+ON\\s+([A-Z]{2})\\s*$",RegexOption.IGNORE_CASE).find(src)?.groupValues?.get(1)?.uppercase()
         return EffectParts(direction,palette,bgCode?.let{names[it]?:it}?: "")
     }
     private fun buildEffectsSection(body:LinearLayout) {
