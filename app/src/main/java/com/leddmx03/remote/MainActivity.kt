@@ -29,6 +29,8 @@ class MainActivity : Activity() {
     private lateinit var favoriteList: LinearLayout
     private var brightness = 100
     private var effectSpeed = 50
+    private var effectCategory = "all"
+    private var selectedFamily: String? = null
     private var diySteps = 30
     private var diyPeriod = 10
     private val diyColors = mutableListOf(0xFFFF3030.toInt(),0xFFFFB52E.toInt(),0xFF35D978.toInt(),0xFF348CFF.toInt(),0xFFBD63FF.toInt())
@@ -165,29 +167,9 @@ class MainActivity : Activity() {
         colorCard.addView(text("Изменения цвета отправляются автоматически в выбранную группу.",12,muted))
         body.addView(colorCard, margin(-1,-2,0,0,0,20))
 
-        body.addView(sectionTitle("Встроенные эффекты", "23 режима, встроенных в контроллер"))
-        val names = arrayOf("Трёхцветный прыжок","Семицветный прыжок","Трёхцветный градиент","Равномерный градиент","Красный градиент","Зелёный градиент","Синий градиент","Жёлтый градиент","Голубой градиент","Фиолетовый градиент","Белый градиент","Градиент красный → зелёный","Градиент красный → синий","Градиент зелёный → синий","Семицветная вспышка","Красная вспышка","Зелёная вспышка","Синяя вспышка","Жёлтая вспышка","Голубая вспышка","Фиолетовая вспышка","Белая вспышка","Дыхание семи цветов")
-        val effects = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (id in 135..157) {
-            val name = names[id-135]
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(panel, 15)
-                setPadding(dp(14),dp(4),dp(10),dp(4))
-            }
-            val dot = View(this).apply { background = rounded(accent, 30) }
-            item.addView(dot, LinearLayout.LayoutParams(dp(9),dp(9)))
-            val label = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            label.addView(text(name,14,Color.WHITE,true))
-            label.addView(text("РЕЖИМ  $id",10,muted))
-            item.addView(label, LinearLayout.LayoutParams(0,-2,1f).apply { leftMargin=dp(12) })
-            item.addView(button("Включить", false) { broadcast(modePacket(id)) })
-            effects.addView(item, margin(-1,-2,0,0,0,8))
-        }
-        body.addView(effects)
-
-        body.addView(sectionTitle("Дополнительно", "DIY, скорость и яркость эффектов"))
+        body.addView(sectionTitle("Встроенные эффекты", "Полный каталог веб-пульта · 211 вариантов"))
+        buildEffectsSection(body)
+        body.addView(sectionTitle("Свой RGB DIY", "Собственная палитра и анимации"))
         buildDiySection(body)
 
         body.addView(sectionTitle("Журнал соединения", "Последние события BLE"))
@@ -272,6 +254,101 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+    private data class Effect(val id:Int,val name:String,val source:String,val cat:String)
+    private fun loadEffects():List<Effect> {
+        val raw=assets.open("effects.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val a=org.json.JSONArray(raw); val out=ArrayList<Effect>()
+        for(i in 0 until a.length()) { val o=a.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
+        return out
+    }
+    private fun effectFamily(source:String):String {
+        return source.replace(Regex("^(Forward|Backward|Open|Close)\\s+","IGNORE_CASE"),"")
+            .replace(Regex("\\b(?:7|6)\\s*COLORS?\\b","IGNORE_CASE")," ")
+            .replace(Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b","IGNORE_CASE")," ")
+            .replace(Regex("\\s+ON\\s+","IGNORE_CASE")," фон ")
+            .replace(Regex("\\bфон\\b","IGNORE_CASE")," ")
+            .replace(Regex("\\s+")," ").trim().ifBlank { "Прочие эффекты" }
+    }
+    private data class EffectParts(val direction:String,val palette:String,val background:String)
+    private fun effectParts(e:Effect):EffectParts {
+        val src=e.source
+        val direction=when { src.startsWith("Forward",true)->"Вперёд";src.startsWith("Backward",true)->"Назад";src.startsWith("Open",true)->"Открытие";src.startsWith("Close",true)->"Закрытие";else->"Обычный" }
+        val names=mapOf("RD" to "Красный","GN" to "Зелёный","BU" to "Синий","YE" to "Жёлтый","CN" to "Бирюзовый","VT" to "Фиолетовый","WH" to "Белый","BK" to "Чёрный")
+        val before=src.replace(Regex("\\s+ON\\s+[A-Z]{2}\\s*$","IGNORE_CASE"),"")
+        val codes=Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b","IGNORE_CASE").findAll(before).map{it.value.uppercase()}.toList()
+        val palette=when { codes.isNotEmpty()->codes.map{names[it]?:it}.joinToString(" + ");src.contains("6 Colors",true)->"6 цветов";src.contains("7 Colors",true)->"7 цветов";else->"7 цветов" }
+        val bgCode=Regex("\\s+ON\\s+([A-Z]{2})\\s*$","IGNORE_CASE").find(src)?.groupValues?.get(1)?.uppercase()
+        return EffectParts(direction,palette,bgCode?.let{names[it]?:it}?: "")
+    }
+    private fun buildEffectsSection(body:LinearLayout) {
+        val c=card()
+        val all=loadEffects()
+        val search=EditText(this).apply { hint="Поиск эффекта по названию";setSingleLine(true);setTextColor(Color.WHITE);setHintTextColor(muted) }
+        c.addView(search)
+        val cats=arrayOf("Все группы","Движение","Шторы","Цветовые","Специальные")
+        val catKeys=arrayOf("all","motion","curtain","color","special")
+        val spinner=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,cats) }
+        c.addView(spinner)
+        val families=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val params=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        c.addView(families);c.addView(params)
+        val statusLine=text("Выбери семейство эффекта.",12,muted);c.addView(statusLine)
+        fun renderFamilies() {
+            families.removeAllViews();params.removeAllViews()
+            val q=search.text.toString().trim().lowercase()
+            val filtered=all.filter { (effectCategory=="all"||it.cat==effectCategory) && (q.isEmpty()||it.id.toString().contains(q)||it.name.lowercase().contains(q)||it.source.lowercase().contains(q)||effectFamily(it.source).lowercase().contains(q)) }
+            val grouped=filtered.groupBy{effectFamily(it.source)}
+            grouped.keys.sorted().forEach { family ->
+                families.addView(button(family,selectedFamily==family) { selectedFamily=family;renderFamilies() },margin(-1,dp(42),0,3,0,3))
+            }
+            val family=selectedFamily
+            if(family!=null && grouped.containsKey(family)) {
+                val variants=grouped[family] ?: emptyList()
+                params.addView(text(family,16,Color.WHITE,true))
+                val dimensions=listOf("Направление" to { e:Effect->effectParts(e).direction },"Цветовая схема" to { e:Effect->effectParts(e).palette },"Цвет фона" to { e:Effect->effectParts(e).background })
+                val spinners=ArrayList<Pair<Int,Spinner>>()
+                dimensions.forEachIndexed { index,dim ->
+                    val values=variants.map{dim.second(it)}.filter{it.isNotBlank()}.distinct()
+                    if(values.size>1) {
+                        params.addView(text(dim.first,12,muted))
+                        val sp=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,values)}
+                        params.addView(sp);spinners.add(index to sp)
+                    }
+                }
+                params.addView(button("Применить эффект",true) {
+                    val chosen=variants.firstOrNull { e -> spinners.all { pair ->
+                        val actual=when(pair.first){0->effectParts(e).direction;1->effectParts(e).palette;else->effectParts(e).background}
+                        actual==pair.second.selectedItem?.toString()
+                    } } ?: variants.firstOrNull()
+                    if(chosen!=null){broadcast(modePacket(chosen.id));statusLine.text="Отправлен: ${chosen.name} · ID ${chosen.id}"}
+                },margin(-1,dp(46),0,8,0,0))
+            }
+            statusLine.text="Найдено вариантов: ${filtered.size} из ${all.size}"
+        }
+        spinner.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){effectCategory=catKeys[position];selectedFamily=null;renderFamilies()}
+        }
+        search.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){selectedFamily=null;renderFamilies()}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        renderFamilies()
+        c.addView(text("Скорость эффекта: 50%",13,Color.WHITE,true))
+        val speedLabel=c.getChildAt(c.childCount-1) as TextView
+        c.addView(SeekBar(this).apply{max=99;progress=49;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){effectSpeed=v+1;speedLabel.text="Скорость эффекта: ${effectSpeed}%"}
+            override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}
+        })})
+        c.addView(button("Применить скорость",false){
+            broadcast(byteArrayOf(0x7B,0xFF.toByte(),0x02,effectSpeed.toByte(),0xFF.toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xBF.toByte()))
+            say("Отправлена скорость эффекта: ${effectSpeed}%")
+        })
+        body.addView(c,margin(-1,-2,0,0,0,20))
+    }
 
     private fun buildDiySection(body: LinearLayout) {
         val c=card()
@@ -581,7 +658,7 @@ class MainActivity : Activity() {
         out[5]=logical[order[2]] ?: packet[5]
         return out
     }
-    private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x03,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+    private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x13,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
