@@ -258,10 +258,15 @@ class MainActivity : Activity() {
 
     private data class Effect(val id:Int,val name:String,val source:String,val cat:String)
     private fun loadEffects():List<Effect> {
-        val raw=java.util.zip.GZIPInputStream(assets.open("effects.json.gz")).bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val a=org.json.JSONArray(raw); val out=ArrayList<Effect>()
-        for(i in 0 until a.length()) { val o=a.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
-        return out
+        return try {
+            val raw=java.util.zip.GZIPInputStream(assets.open("effects.json.gz")).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val a=org.json.JSONArray(raw); val out=ArrayList<Effect>()
+            for(i in 0 until a.length()) { val o=a.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
+            out
+        } catch(e:Exception) {
+            say("Не удалось загрузить каталог эффектов: ${e.message}")
+            emptyList()
+        }
     }
     private fun effectFamily(source:String):String {
         return source.replace(Regex("^(Forward|Backward|Open|Close)\\s+",RegexOption.IGNORE_CASE),"")
@@ -647,7 +652,7 @@ class MainActivity : Activity() {
         out[5]=logical[order[2]] ?: packet[5]
         return out
     }
-    private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x13,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+    private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x03,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
