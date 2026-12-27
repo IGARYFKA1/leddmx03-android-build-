@@ -306,6 +306,7 @@ class MainActivity : Activity() {
     }
     private fun effectFamily(source:String):String {
         return source.replace(Regex("^(Forward|Backward|Open|Close)\\s+",RegexOption.IGNORE_CASE),"")
+            .replace(Regex("\\s*/\\s*.*$")," ")
             .replace(Regex("\\b(?:7|6)\\s*COLORS?\\b",RegexOption.IGNORE_CASE)," ")
             .replace(Regex("\\b(?:RD|GN|BU|YE|CN|VT|WH|BK)\\b",RegexOption.IGNORE_CASE)," ")
             .replace(Regex("\\s+ON\\s+",RegexOption.IGNORE_CASE)," фон ")
@@ -458,22 +459,29 @@ class MainActivity : Activity() {
             onPick={color->chosen=color;current[0]=Color.red(color);current[1]=Color.green(color);current[2]=Color.blue(color);preview.background=rounded(color,10)}
         }
         box.addView(picker,LinearLayout.LayoutParams(-1,dp(230)))
-        val labels=arrayOf("Красный","Зелёный","Синий")
-        val sliders=ArrayList<SeekBar>()
+        val labels=arrayOf("R","G","B")
+        val fields=ArrayList<EditText>()
         for(i in 0..2) {
-            box.addView(text(labels[i],12,muted))
-            val seek=SeekBar(this).apply {
-                max=255;progress=current[i]
-                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(view:SeekBar?,value:Int,user:Boolean) {
-                        current[i]=value;chosen=Color.rgb(current[0],current[1],current[2])
-                        preview.background=rounded(chosen,10);picker.setMarker(chosen)
+            val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+            row.addView(text(labels[i],12,muted,true),LinearLayout.LayoutParams(dp(30),-2))
+            val field=EditText(this).apply {
+                inputType=android.text.InputType.TYPE_CLASS_NUMBER;setSingleLine(true)
+                setTextColor(Color.WHITE);setText(current[i].toString());textSize=15f
+                filters=arrayOf(android.text.InputFilter.LengthFilter(3))
+                setPadding(dp(10),dp(3),dp(10),dp(3));background=rounded(Color.rgb(38,47,65),8)
+                addTextChangedListener(object:android.text.TextWatcher {
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {
+                        val value=s?.toString()?.toIntOrNull()
+                        if(value!=null && value in 0..255) {
+                            current[i]=value;chosen=Color.rgb(current[0],current[1],current[2])
+                            preview.background=rounded(chosen,10);picker.setMarker(chosen)
+                        }
                     }
-                    override fun onStartTrackingTouch(view:SeekBar?){}
-                    override fun onStopTrackingTouch(view:SeekBar?){}
+                    override fun afterTextChanged(s:android.text.Editable?){}
                 })
             }
-            sliders.add(seek);box.addView(seek)
+            fields.add(field);row.addView(field,LinearLayout.LayoutParams(dp(76),dp(42)));box.addView(row)
         }
         val saved=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,dp(8),0,dp(4)) }
         val fav=org.json.JSONArray(prefs.getString("favorites","[]")?:"[]")
@@ -484,7 +492,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     chosen=color;current[0]=Color.red(color);current[1]=Color.green(color);current[2]=Color.blue(color)
                     preview.background=rounded(color,10);picker.setMarker(color)
-                    for(k in 0..2) sliders[k].progress=current[k]
+                    for(k in 0..2) fields[k].setText(current[k].toString())
                 }
             }
             saved.addView(swatch,LinearLayout.LayoutParams(dp(34),dp(34)).apply { setMargins(dp(3),dp(3),dp(3),dp(3)) })
