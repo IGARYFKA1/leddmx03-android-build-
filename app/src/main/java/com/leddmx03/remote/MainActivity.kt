@@ -24,7 +24,8 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var log: TextView
-    private lateinit var rgbPreview: View
+    private lateinit var rgbInputs: Array<EditText>
+    private var syncingRgbInputs = false
     private lateinit var wheel: ColorWheel
     private lateinit var favoriteList: LinearLayout
     private var brightness = 100
@@ -103,11 +104,9 @@ class MainActivity : Activity() {
 
         body.addView(sectionTitle("Цвет и яркость", "Настрой RGB и отправь цвет выбранным устройствам"))
         val colorCard = card()
-        rgbPreview = View(this).apply { background = rounded(Color.rgb(rgb[0],rgb[1],rgb[2]), 16) }
-        colorCard.addView(rgbPreview, LinearLayout.LayoutParams(-1,dp(48)))
         wheel = ColorWheel(this).apply { onPick = { c -> setRgb(Color.red(c),Color.green(c),Color.blue(c),true) } }
         colorCard.addView(wheel, LinearLayout.LayoutParams(-1,dp(270)))
-        colorCard.addView(text("Уровень цвета",13,Color.WHITE,true))
+        colorCard.addView(text("Яркость",13,Color.WHITE,true))
         val bright = SeekBar(this).apply {
             max=100; progress=100
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
@@ -146,23 +145,30 @@ class MainActivity : Activity() {
         colorCard.addView(favoriteList)
         colorCard.addView(button("＋ Сохранить цвет",false) { saveFavorite() })
         renderFavorites()
-        val labels = arrayOf("Красный","Зелёный","Синий")
-        for (i in 0..2) {
+        val labels = arrayOf("R","G","B")
+        rgbInputs = Array(3) { i ->
             val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            line.addView(text(labels[i], 13, muted), LinearLayout.LayoutParams(dp(82),-2))
-            val seek = SeekBar(this).apply {
-                max=255; progress=255
-                setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
-                        rgb[i]=v
-                        updateColorPreview(); if(user) queueLiveColor()
+            line.addView(text(labels[i],13,muted,true),LinearLayout.LayoutParams(dp(34),-2))
+            val field = EditText(this).apply {
+                inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                setSingleLine(true);setTextColor(Color.WHITE);setHintTextColor(muted)
+                setText(rgb[i].toString());textSize=15f
+                filters=arrayOf(android.text.InputFilter.LengthFilter(3))
+                setPadding(dp(10),dp(4),dp(10),dp(4))
+                background=rounded(Color.rgb(38,47,65),8)
+                addTextChangedListener(object:android.text.TextWatcher {
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {
+                        if(syncingRgbInputs)return
+                        val value=s?.toString()?.toIntOrNull()
+                        if(value!=null && value in 0..255) { rgb[i]=value;updateColorPreview();queueLiveColor() }
                     }
-                    override fun onStartTrackingTouch(s:SeekBar?) {}
-                    override fun onStopTrackingTouch(s:SeekBar?) {}
+                    override fun afterTextChanged(s:android.text.Editable?) {}
                 })
             }
-            line.addView(seek, LinearLayout.LayoutParams(0,dp(38),1f))
-            colorCard.addView(line, margin(-1,-2,0,8,0,0))
+            line.addView(field,LinearLayout.LayoutParams(dp(76),dp(42)))
+            colorCard.addView(line,margin(-1,-2,0,6,0,0))
+            field
         }
         colorCard.addView(text("Изменения цвета отправляются автоматически в выбранную группу.",12,muted))
         body.addView(colorCard, margin(-1,-2,0,0,0,20))
@@ -187,7 +193,11 @@ class MainActivity : Activity() {
         if(send) queueLiveColor()
     }
     private fun updateColorPreview() {
-        rgbPreview.background=rounded(Color.rgb(rgb[0]*brightness/100,rgb[1]*brightness/100,rgb[2]*brightness/100),16)
+        if(::rgbInputs.isInitialized) {
+            syncingRgbInputs=true
+            for(i in 0..2) if(rgbInputs[i].text.toString()!=rgb[i].toString()) rgbInputs[i].setText(rgb[i].toString())
+            syncingRgbInputs=false
+        }
         if(::wheel.isInitialized) wheel.setMarker(Color.rgb(rgb[0],rgb[1],rgb[2]))
     }
     private fun queueLiveColor() {
@@ -223,15 +233,18 @@ class MainActivity : Activity() {
     private inner class ColorWheel(ctx:android.content.Context):View(ctx) {
         var onPick:((Int)->Unit)?=null
         private val paint=android.graphics.Paint(3)
-        private val bitmap=android.graphics.Bitmap.createBitmap(300,300,android.graphics.Bitmap.Config.ARGB_8888)
+        private val bitmap=android.graphics.Bitmap.createBitmap(600,600,android.graphics.Bitmap.Config.ARGB_8888)
         private var marker=Color.RED
+        private var trackingTouch=false
         init {
-            val pixels=IntArray(90000)
-            for(y in 0 until 300) for(x in 0 until 300) {
-                val dx=x-150.0; val dy=y-150.0; val d=kotlin.math.sqrt(dx*dx+dy*dy)
-                pixels[y*300+x]=if(d<=147) Color.HSVToColor(floatArrayOf(((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat(),(d/147).toFloat(),1f)) else Color.TRANSPARENT
+            val pixels=IntArray(600*600)
+            for(y in 0 until 600) for(x in 0 until 600) {
+                val dx=x-300.0; val dy=y-300.0; val d=kotlin.math.sqrt(dx*dx+dy*dy)
+                pixels[y*600+x]=if(d<=294) Color.HSVToColor(floatArrayOf(((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat(),(d/294).toFloat(),1f)) else Color.TRANSPARENT
             }
-            bitmap.setPixels(pixels,0,300,0,0,300,300)
+            bitmap.setPixels(pixels,0,600,0,0,600,600)
+            paint.isFilterBitmap=true
+            paint.isAntiAlias=true
         }
         fun setMarker(c:Int) { marker=c; invalidate() }
         override fun onDraw(canvas:android.graphics.Canvas) {
@@ -239,18 +252,34 @@ class MainActivity : Activity() {
             val size=kotlin.math.min(width,height).toFloat(); val left=(width-size)/2; val top=(height-size)/2
             canvas.drawBitmap(bitmap,null,android.graphics.RectF(left,top,left+size,top+size),paint)
             val hsv=FloatArray(3); Color.colorToHSV(marker,hsv); val a=hsv[0]*Math.PI/180
-            val rad=hsv[1]*147*size/300; val x=left+size/2+kotlin.math.cos(a)*rad; val y=top+size/2+kotlin.math.sin(a)*rad
+            val rad=hsv[1]*294*size/600; val x=left+size/2+kotlin.math.cos(a)*rad; val y=top+size/2+kotlin.math.sin(a)*rad
             paint.color=Color.WHITE; paint.style=android.graphics.Paint.Style.STROKE; paint.strokeWidth=dp(3).toFloat()
             canvas.drawCircle(x.toFloat(),y.toFloat(),dp(9).toFloat(),paint); paint.style=android.graphics.Paint.Style.FILL
         }
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean {
-            if(e.action==android.view.MotionEvent.ACTION_DOWN || e.action==android.view.MotionEvent.ACTION_MOVE) {
-                val size=kotlin.math.min(width,height).toFloat(); val left=(width-size)/2; val top=(height-size)/2
-                val dx=((e.x-left-size/2)*300/size).toDouble(); val dy=((e.y-top-size/2)*300/size).toDouble()
-                val dist=kotlin.math.min(147.0,kotlin.math.sqrt(dx*dx+dy*dy))
-                val hue=((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat()
-                onPick?.invoke(Color.HSVToColor(floatArrayOf(hue,(dist/147).toFloat(),1f))); return true
+            val size=kotlin.math.min(width,height).toFloat()
+            if(size<=0f)return false
+            val left=(width-size)/2f;val top=(height-size)/2f
+            val dx=((e.x-left-size/2f)*600f/size).toDouble()
+            val dy=((e.y-top-size/2f)*600f/size).toDouble()
+            val distance=kotlin.math.sqrt(dx*dx+dy*dy)
+            when(e.action) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    if(distance>294.0)return false
+                    trackingTouch=true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> if(!trackingTouch)return false
+                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL -> {
+                    val wasTracking=trackingTouch;trackingTouch=false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return wasTracking
+                }
+                else -> return trackingTouch
             }
+            val dist=kotlin.math.min(294.0,distance)
+            val hue=((kotlin.math.atan2(dy,dx)*180/Math.PI+360)%360).toFloat()
+            onPick?.invoke(Color.HSVToColor(floatArrayOf(hue,(dist/294).toFloat(),1f)))
             return true
         }
     }
