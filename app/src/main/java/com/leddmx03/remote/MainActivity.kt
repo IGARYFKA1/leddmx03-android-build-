@@ -2,12 +2,17 @@ package com.leddmx03.remote
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import java.util.UUID
 
@@ -19,67 +24,163 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var log: TextView
-    private lateinit var rgbPreview: android.view.View
+    private lateinit var rgbPreview: View
+    private lateinit var prefs: android.content.SharedPreferences
     private val rgb = intArrayOf(255,255,255)
     private val handler = Handler(Looper.getMainLooper())
     private var scanCallback: ScanCallback? = null
     private var busy = false
     private val pending = ArrayDeque<Pair<Remote, ByteArray>>()
+    private val bg = Color.rgb(10, 14, 24)
+    private val panel = Color.rgb(23, 30, 45)
+    private val muted = Color.rgb(151, 164, 185)
+    private val accent = Color.rgb(104, 119, 255)
+    private val green = Color.rgb(70, 205, 151)
 
     private inner class Remote(val device: BluetoothDevice) {
         var gatt: BluetoothGatt? = null
         var ch: BluetoothGattCharacteristic? = null
         var connected = false
         var selected = true
+        var customName: String
+            get() = prefs.getString("device_name_${device.address}", null) ?: ""
+            set(value) { prefs.edit().putString("device_name_${device.address}", value).apply() }
+        val displayName: String
+            get() = customName.ifBlank { try { device.name ?: "LED контроллер" } catch (_:Exception) { "LED контроллер" } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("leddmx_settings", MODE_PRIVATE)
         adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18,24,18,16); setBackgroundColor(Color.rgb(15,22,32)) }
-        val scroll = ScrollView(this)
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+        }
+        val scroll = ScrollView(this).apply { clipToPadding = false; setPadding(0,0,0,18) }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(24))
+        }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
-        body.addView(text("LEDDMX-03 Remote",24,Color.WHITE))
-        status = text("Bluetooth готов",14,Color.LTGRAY); body.addView(status)
-        body.addView(button("Найти контроллеры") { scan() })
-        body.addView(text("Контроллеры — отметь нужные для группы",18,Color.WHITE))
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; body.addView(list)
-        body.addView(text("Цвет RGB",18,Color.WHITE))
-        rgbPreview = android.view.View(this).apply { setBackgroundColor(Color.WHITE) }
-        body.addView(rgbPreview,LinearLayout.LayoutParams(-1,32))
+
+        body.addView(text("LEDDMX-03", 29, Color.WHITE, true))
+        body.addView(text("SMART LIGHT CONTROL", 11, accent, true))
+        val statusCard = card()
+        status = text("Bluetooth готов к работе", 14, Color.WHITE, true)
+        statusCard.addView(status)
+        body.addView(statusCard, margin(-1,-2,0,16,0,0))
+        body.addView(button("⌕    Найти контроллеры", true) { scan() }, margin(-1,dp(54),0,0,0,18))
+
+        body.addView(sectionTitle("Устройства", "Выбери контроллеры для группового управления"))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(list)
+        body.addView(button("Отключить все устройства", false) {
+            remotes.values.forEach { it.gatt?.disconnect() }
+            say("Запрошено отключение всех контроллеров")
+        }, margin(-1,dp(46),0,8,0,20))
+
+        body.addView(sectionTitle("Цвет и яркость", "Настрой RGB и отправь цвет выбранным устройствам"))
+        val colorCard = card()
+        rgbPreview = View(this).apply { background = rounded(Color.WHITE, 16) }
+        colorCard.addView(rgbPreview, LinearLayout.LayoutParams(-1,dp(62)))
         val labels = arrayOf("Красный","Зелёный","Синий")
         for (i in 0..2) {
-            body.addView(text(labels[i],13,Color.LTGRAY))
-            body.addView(SeekBar(this).apply {
+            val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            line.addView(text(labels[i], 13, muted), LinearLayout.LayoutParams(dp(82),-2))
+            val seek = SeekBar(this).apply {
                 max=255; progress=255
                 setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) { rgb[i]=v; rgbPreview.setBackgroundColor(Color.rgb(rgb[0],rgb[1],rgb[2])) }
+                    override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
+                        rgb[i]=v
+                        rgbPreview.background = rounded(Color.rgb(rgb[0],rgb[1],rgb[2]),16)
+                    }
                     override fun onStartTrackingTouch(s:SeekBar?) {}
                     override fun onStopTrackingTouch(s:SeekBar?) {}
                 })
-            })
+            }
+            line.addView(seek, LinearLayout.LayoutParams(0,dp(38),1f))
+            colorCard.addView(line, margin(-1,-2,0,8,0,0))
         }
-        body.addView(button("Отправить цвет выбранным") { broadcast(colorPacket(rgb[0],rgb[1],rgb[2])) })
-        body.addView(text("Встроенные эффекты DMX-03",18,Color.WHITE))
+        colorCard.addView(button("Применить цвет", true) {
+            broadcast(colorPacket(rgb[0],rgb[1],rgb[2]))
+        }, margin(-1,dp(48),0,12,0,0))
+        body.addView(colorCard, margin(-1,-2,0,0,0,20))
+
+        body.addView(sectionTitle("Встроенные эффекты", "23 режима, встроенных в контроллер"))
         val names = arrayOf("Цветовой переход","Прыжки цвета","Градиент","Вспышки","Дыхание")
+        val effects = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (id in 135..157) {
-            val name = if (id-135 < names.size) names[id-135] else "Эффект $id"
-            body.addView(button("$name · ID $id") { broadcast(modePacket(id)) })
+            val name = if (id-135 < names.size) names[id-135] else "Световой режим"
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(panel, 15)
+                setPadding(dp(14),dp(4),dp(10),dp(4))
+            }
+            val dot = View(this).apply { background = rounded(accent, 30) }
+            item.addView(dot, LinearLayout.LayoutParams(dp(9),dp(9)))
+            val label = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            label.addView(text(name,14,Color.WHITE,true))
+            label.addView(text("РЕЖИМ  $id",10,muted))
+            item.addView(label, LinearLayout.LayoutParams(0,-2,1f).apply { leftMargin=dp(12) })
+            item.addView(button("Включить", false) { broadcast(modePacket(id)) })
+            effects.addView(item, margin(-1,-2,0,0,0,8))
         }
-        body.addView(text("DIY / скорость / яркость эффектов",18,Color.WHITE))
-        body.addView(text("В оригинальном приложении эти настройки используют отдельную команду 0x12 с шестью параметрами. Их назначение и диапазоны ещё не подтверждены на DMX-03, поэтому неподтверждённые пакеты не отправляются.",13,Color.rgb(240,190,130)))
-        body.addView(text("Журнал",18,Color.WHITE))
-        log = text("Готово.",12,Color.LTGRAY); body.addView(log)
-        body.addView(button("Отключить все") { remotes.values.forEach { it.gatt?.disconnect() } })
+        body.addView(effects)
+
+        body.addView(sectionTitle("Дополнительно", "DIY, скорость и яркость эффектов"))
+        val note = card()
+        note.addView(text("Эти параметры используют отдельную команду контроллера. Формат и диапазоны пока не подтверждены для DMX-03, поэтому приложение не отправляет экспериментальные пакеты.",13,Color.rgb(232,190,126)))
+        body.addView(note, margin(-1,-2,0,0,0,20))
+
+        body.addView(sectionTitle("Журнал соединения", "Последние события BLE"))
+        val logCard = card()
+        log = text("Приложение готово.",12,muted)
+        logCard.addView(log)
+        body.addView(logCard)
         askPermissions()
     }
 
-    private fun text(s:String,size:Int,color:Int)=TextView(this).apply { text=s; textSize=size.toFloat(); setTextColor(color); setPadding(0,9,0,9) }
-    private fun button(s:String,action:()->Unit)=Button(this).apply { text=s; setOnClickListener { action() } }
-    private fun say(s:String) { runOnUiThread { log.text="$s\n"+log.text.take(1200) } }
+    private fun dp(v:Int)= (v*resources.displayMetrics.density+0.5f).toInt()
+    private fun margin(w:Int,h:Int,left:Int,top:Int,right:Int,bottom:Int)=LinearLayout.LayoutParams(w,h).apply {
+        setMargins(dp(left),dp(top),dp(right),dp(bottom))
+    }
+    private fun rounded(color:Int,radius:Int)=GradientDrawable().apply {
+        setColor(color); cornerRadius=dp(radius).toFloat()
+    }
+    private fun card()=LinearLayout(this).apply {
+        orientation=LinearLayout.VERTICAL
+        background=rounded(panel,20)
+        setPadding(dp(16),dp(16),dp(16),dp(16))
+    }
+    private fun text(s:String,size:Int,color:Int,bold:Boolean=false)=TextView(this).apply {
+        text=s; textSize=size.toFloat(); setTextColor(color)
+        if(bold) typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        setPadding(0,dp(4),0,dp(4))
+    }
+    private fun sectionTitle(title:String,subtitle:String):View {
+        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,dp(4),0,dp(10)) }
+        box.addView(text(title,19,Color.WHITE,true))
+        box.addView(text(subtitle,12,muted))
+        return box
+    }
+    private fun button(label:String,primary:Boolean,action:()->Unit)=Button(this).apply {
+        text=label; textSize=13f; isAllCaps=false
+        setTextColor(Color.WHITE)
+        background=rounded(if(primary) accent else Color.rgb(42,52,72),14)
+        minHeight=dp(42); minimumHeight=dp(42)
+        setPadding(dp(12),0,dp(12),0)
+        stateListAnimator=null
+        setOnClickListener { action() }
+    }
+    private fun say(s:String) {
+        runOnUiThread {
+            if(::log.isInitialized) log.text="$s\n"+log.text.take(1200)
+        }
+    }
 
     private fun askPermissions() {
         val p = if (Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -101,22 +202,60 @@ class MainActivity : Activity() {
             override fun onScanFailed(code:Int) { say("Ошибка сканирования: $code") }
         }
         scanCallback=cb
-        try { scanner.startScan(cb); say("Идёт поиск 12 секунд…"); handler.postDelayed({ try { scanner.stopScan(cb) } catch(_:Exception){} },12000) } catch(e:Exception) { say("Сканирование: ${e.message}") }
+        try {
+            scanner.startScan(cb); say("Идёт поиск контроллеров · 12 секунд")
+            handler.postDelayed({ try { scanner.stopScan(cb) } catch(_:Exception){} },12000)
+        } catch(e:Exception) { say("Сканирование: ${e.message}") }
     }
     private fun add(d:BluetoothDevice) {
         if(!remotes.containsKey(d.address)) remotes[d.address]=Remote(d)
         render()
     }
+    private fun rename(r:Remote) {
+        val input=EditText(this).apply {
+            setSingleLine(true)
+            hint="Например, Подсветка кухни"
+            setText(r.customName)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Имя устройства")
+            .setMessage("Задай удобное имя — оно сохранится на этом телефоне.")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _,_ ->
+                r.customName=input.text.toString().trim()
+                render()
+                say("Имя устройства обновлено: ${r.displayName}")
+            }
+            .setNeutralButton("Сбросить") { _,_ -> r.customName=""; render() }
+            .setNegativeButton("Отмена",null)
+            .show()
+    }
     private fun render() {
+        if(!::list.isInitialized) return
         list.removeAllViews()
         remotes.values.forEach { r ->
-            val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-            row.addView(CheckBox(this).apply { isChecked=r.selected; setOnCheckedChangeListener { _,v->r.selected=v } })
-            row.addView(text("${try{r.device.name ?: "LED controller"}catch(_:Exception){"LED controller"}}\n${r.device.address} · ${if(r.connected) "подключён" else "не подключён"}",12,Color.WHITE),LinearLayout.LayoutParams(0,-2,1f))
-            row.addView(button("Подкл.") { connect(r.device) })
-            list.addView(row)
+            val row=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                background=rounded(panel,17)
+                setPadding(dp(12),dp(10),dp(12),dp(10))
+            }
+            val top=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+            top.addView(CheckBox(this).apply {
+                isChecked=r.selected
+                buttonTintList=android.content.res.ColorStateList.valueOf(accent)
+                setOnCheckedChangeListener { _,v->r.selected=v }
+            })
+            val names=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            names.addView(text(r.displayName,14,Color.WHITE,true))
+            names.addView(text("${r.device.address}  ·  ${if(r.connected) "Подключён" else "Не подключён"}",10,if(r.connected) green else muted))
+            top.addView(names,LinearLayout.LayoutParams(0,-2,1f))
+            top.addView(button("✎",false) { rename(r) })
+            row.addView(top)
+            row.addView(button(if(r.connected) "Подключено" else "Подключить",r.connected) { connect(r.device) },margin(-1,dp(40),0,8,0,0))
+            list.addView(row,margin(-1,-2,0,0,0,9))
         }
-        status.text="Найдено: ${remotes.size} · подключено: ${remotes.values.count{it.connected}}"
+        if(::status.isInitialized) status.text="Устройств: ${remotes.size}     •     На связи: ${remotes.values.count{it.connected}}"
     }
     private fun connect(d:BluetoothDevice) {
         if(!permitted()) { askPermissions(); return }
@@ -131,7 +270,7 @@ class MainActivity : Activity() {
                 }
                 override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
                     r.ch=g.getService(serviceId)?.getCharacteristic(charId)
-                    say(if(r.ch!=null) "Подключён ${d.address}, FFE1 готова" else "FFE0/FFE1 не найдены")
+                    say(if(r.ch!=null) "Подключён ${r.displayName}, FFE1 готова" else "FFE0/FFE1 не найдены")
                     runOnUiThread{render()}
                 }
                 override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int) { busy=false; sendNext() }
@@ -144,7 +283,9 @@ class MainActivity : Activity() {
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
-        targets.forEach{pending.add(it to packet.copyOf())}; sendNext(); say("Команда отправлена группе: ${targets.size}")
+        targets.forEach{pending.add(it to packet.copyOf())}
+        sendNext()
+        say("Команда поставлена в очередь для устройств: ${targets.size}")
     }
     @Suppress("DEPRECATION")
     private fun sendNext() {
