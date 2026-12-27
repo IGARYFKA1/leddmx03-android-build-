@@ -260,12 +260,14 @@ class MainActivity : Activity() {
     private data class Effect(val id:Int,val name:String,val source:String,val cat:String)
     private fun loadEffects():List<Effect> {
         return try {
-            val raw=java.util.zip.GZIPInputStream(assets.open("effects.json.gz")).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val a=org.json.JSONArray(raw); val out=ArrayList<Effect>()
-            for(i in 0 until a.length()) { val o=a.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
+            val bytes=java.util.zip.GZIPInputStream(assets.open("effects.json.gz")).use { input -> input.readBytes() }
+            val raw=String(bytes,Charsets.UTF_8)
+            val json=org.json.JSONArray(raw); val out=ArrayList<Effect>()
+            for(i in 0 until json.length()) { val o=json.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
+            if(out.size!=211) say("Каталог загружен частично: ${out.size}/211") else say("Каталог эффектов загружен: ${out.size}")
             out
         } catch(e:Exception) {
-            say("Не удалось загрузить каталог эффектов: ${e.message}")
+            say("Ошибка каталога эффектов: ${e.javaClass.simpleName}: ${e.message}")
             emptyList()
         }
     }
