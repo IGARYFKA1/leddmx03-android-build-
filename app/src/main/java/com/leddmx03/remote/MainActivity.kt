@@ -258,7 +258,7 @@ class MainActivity : Activity() {
 
     private data class Effect(val id:Int,val name:String,val source:String,val cat:String)
     private fun loadEffects():List<Effect> {
-        val raw=assets.open("effects.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val raw=java.util.zip.GZIPInputStream(assets.open("effects.json.gz")).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val a=org.json.JSONArray(raw); val out=ArrayList<Effect>()
         for(i in 0 until a.length()) { val o=a.getJSONObject(i); out.add(Effect(o.getInt("id"),o.getString("name"),o.getString("source"),o.getString("cat"))) }
         return out
@@ -391,18 +391,7 @@ class MainActivity : Activity() {
         c.addView(button("Стоп",false){stopDiy()})
         diyStatus=text("Палитра готова. Подключи контроллер и выбери эффект.",12,muted); c.addView(diyStatus)
         body.addView(c,margin(-1,-2,0,0,0,20))
-        val speed=card()
-        speed.addView(sectionTitle("Скорость встроенного эффекта","Отдельная команда 0x02, диапазон 1–100%"))
-        val label=text("50%",13,Color.WHITE,true); speed.addView(label)
-        speed.addView(SeekBar(this).apply { max=99; progress=49; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){effectSpeed=v+1;label.text="$effectSpeed%"}
-            override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}
-        }) })
-        speed.addView(button("Применить скорость",true){
-            broadcast(byteArrayOf(0x7B,0xFF.toByte(),0x02,effectSpeed.toByte(),0xFF.toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xBF.toByte()))
-            say("Отправлена скорость: $effectSpeed%")
-        })
-        body.addView(speed,margin(-1,-2,0,0,0,20))
+
     }
 
     private fun renderDiyPalette() {
