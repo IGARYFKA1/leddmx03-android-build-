@@ -7,3 +7,5 @@ DIY, effect speed, and effect brightness are not enabled yet: the original app u
 APK is built by GitHub Actions on pushes to this repository.
 
 Build workflow is configured in GitHub Actions.
+
+Build retry after SDK package fix.
