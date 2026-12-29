@@ -10,6 +10,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.projection.MediaProjectionManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -46,6 +51,11 @@ class MainActivity : Activity() {
     private val rgb = intArrayOf(255,255,255)
     private val handler = Handler(Looper.getMainLooper())
     private var scanCallback: ScanCallback? = null
+    private var audioReceiver: BroadcastReceiver? = null
+    private var audioStarted = false
+    private var smoothedBass = 0f
+    private var smoothedMid = 0f
+    private var smoothedTreble = 0f
     private var busy = false
     private val pending = java.util.ArrayDeque<Pair<Remote, ByteArray>>()
     private val bg = Color.rgb(10, 14, 24)
@@ -184,9 +194,126 @@ class MainActivity : Activity() {
         log = text("Приложение готово.",12,muted)
         logCard.addView(log)
         body.addView(logCard)
+        // Reorganize the long screen into short, independent feature tabs.
+        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),dp(12),dp(20),dp(4)) }
+        val original = (0 until body.childCount).map { body.getChildAt(it) }
+        body.removeAllViews()
+        root.removeAllViews()
+        for (i in 0..3) header.addView(original[i])
+        root.addView(header)
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6),dp(4),dp(6),dp(8)) }
+        root.addView(tabs)
+        val pageHost = FrameLayout(this)
+        root.addView(pageHost, LinearLayout.LayoutParams(-1,0,1f))
+        val pages = ArrayList<ScrollView>()
+        val pageBodies = ArrayList<LinearLayout>()
+        repeat(6) {
+            val pageBody = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(22)) }
+            val pageScroll = ScrollView(this).apply { clipToPadding=false; addView(pageBody) }
+            pages.add(pageScroll); pageBodies.add(pageBody)
+            pageHost.addView(pageScroll, FrameLayout.LayoutParams(-1,-1))
+        }
+        fun moveToPage(page:Int, indices:IntRange) { indices.forEach { pageBodies[page].addView(original[it]) } }
+        moveToPage(0,4..6)   // devices
+        moveToPage(1,7..8)   // color
+        moveToPage(2,9..10)  // built-in effects
+        moveToPage(3,11..12) // DIY
+        moveToPage(4,13..14) // connection log
+        val audioTitle=sectionTitle("Светомузыка","Реакция на звук, который воспроизводится другими приложениями")
+        pageBodies[5].addView(audioTitle)
+        val audioCard=card()
+        audioCard.addView(text("Источник: системное воспроизведение Android 10+.",13,Color.WHITE,true))
+        audioCard.addView(text("Android запросит разрешение на захват звука. Некоторые приложения запрещают его захват; в таком случае режим не получит их аудио.",12,muted))
+        val audioState=text("Остановлено",13,muted,true)
+        audioCard.addView(audioState)
+        audioCard.addView(button("▶ Запустить светомузыку",true) { startAudioCapture() },margin(-1,dp(48),0,8,0,4))
+        audioCard.addView(button("■ Остановить",false) { stopAudioCapture() },margin(-1,dp(44),0,4,0,0))
+        pageBodies[5].addView(audioCard,margin(-1,-2,0,0,0,18))
+        val tabNames=arrayOf("Устройства","Цвет","Эффекты","DIY","Звук","Журнал")
+        fun showTab(index:Int) {
+            pages.forEachIndexed { i,v -> v.visibility=if(i==index) View.VISIBLE else View.GONE }
+            for(i in 0 until tabs.childCount) {
+                val b=tabs.getChildAt(i) as TextView
+                b.setTextColor(if(i==index) Color.WHITE else muted)
+                b.background=rounded(if(i==index) accent else panel,10)
+            }
+        }
+        tabNames.forEachIndexed { index,label ->
+            val tab=TextView(this).apply {
+                text=label; textSize=11f; gravity=Gravity.CENTER; setTextColor(muted)
+                setPadding(dp(3),dp(11),dp(3),dp(11))
+                setOnClickListener { showTab(index) }
+            }
+            tabs.addView(tab,LinearLayout.LayoutParams(0,dp(42),1f).apply { setMargins(dp(2),0,dp(2),0) })
+        }
+        showTab(0)
+        setContentView(root)
         askPermissions()
     }
 
+
+    private fun startAudioCapture() {
+        if (Build.VERSION.SDK_INT < 29) {
+            say("Захват системного звука требует Android 10 или новее.")
+            return
+        }
+        val manager=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
+        startActivityForResult(manager.createScreenCaptureIntent(),7001)
+    }
+
+    private fun stopAudioCapture() {
+        try { stopService(Intent(this,AudioCaptureService::class.java)) } catch (_:Exception) {}
+        audioStarted=false
+        smoothedBass=0f; smoothedMid=0f; smoothedTreble=0f
+        say("Светомузыка остановлена.")
+    }
+
+    @Deprecated("Handled for MediaProjection consent result")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==7001) {
+            if(resultCode==Activity.RESULT_OK && data!=null) {
+                val intent=Intent(this,AudioCaptureService::class.java)
+                    .putExtra(AudioCaptureService.EXTRA_RESULT_CODE,resultCode)
+                    .putExtra(AudioCaptureService.EXTRA_RESULT_DATA,data)
+                try {
+                    if(Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
+                    audioStarted=true
+                    say("Захват системного аудио запущен.")
+                } catch(e:Exception) { say("Не удалось запустить захват аудио: ${e.message}") }
+            } else say("Разрешение на захват звука не предоставлено.")
+        }
+    }
+
+    private fun registerAudioReceiver() {
+        if(audioReceiver!=null)return
+        audioReceiver=object:BroadcastReceiver() {
+            override fun onReceive(context:Context?,intent:Intent?) {
+                if(intent?.action!=AudioCaptureService.ACTION_LEVEL)return
+                val bass=intent.getFloatExtra("bass",0f)
+                val mid=intent.getFloatExtra("mid",0f)
+                val treble=intent.getFloatExtra("treble",0f)
+                smoothedBass=smoothedBass*0.55f+bass*0.45f
+                smoothedMid=smoothedMid*0.55f+mid*0.45f
+                smoothedTreble=smoothedTreble*0.55f+treble*0.45f
+                val r=(smoothedBass*255f).toInt().coerceIn(0,255)
+                val g=(smoothedMid*255f).toInt().coerceIn(0,255)
+                val b=(smoothedTreble*255f).toInt().coerceIn(0,255)
+                setRgb(r,g,b,true)
+            }
+        }
+        val filter=IntentFilter(AudioCaptureService.ACTION_LEVEL)
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(audioReceiver,filter,Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(audioReceiver,filter)
+    }
+
+    override fun onDestroy() {
+        stopAudioCapture()
+        audioReceiver?.let { try { unregisterReceiver(it) } catch (_:Exception) {} }
+        audioReceiver=null
+        super.onDestroy()
+    }
 
     private fun setRgb(r:Int,g:Int,b:Int,send:Boolean) {
         rgb[0]=r; rgb[1]=g; rgb[2]=b
