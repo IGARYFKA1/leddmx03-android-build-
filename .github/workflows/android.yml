@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -43,9 +43,21 @@ jobs:
           ANDROID_KEY_ALIAS: leddmx03-upload
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: LEDDMX03-Remote-release
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 14
+      - name: Publish public GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LEDDMX-03 latest APK
+          body: |
+            Automatically published Android APK.
+
+            Note: this build includes the current software-generated Rainbow implementation. It does not yet provide verified per-pixel DIY control on the LEDDMX-03 controller.
+          files: app/build/outputs/apk/release/app-release.apk
+          make_latest: true
+          fail_on_unmatched_files: true
