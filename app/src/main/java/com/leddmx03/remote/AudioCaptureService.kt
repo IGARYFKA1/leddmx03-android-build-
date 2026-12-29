@@ -168,20 +168,81 @@ class AudioCaptureService : Service() {
     }
 
     /**
-     * Port of MusicFragment$46.run() + MusicFragment$41.handleMessage().
-     * Use Long multiplication to avoid the original Java short*short overflow.
+     * Phone Music mode: the original app fed Visualizer FFT frames into
+     * VisualizerView.updateVisualizer(). The system-playback source has no
+     * MediaPlayer audio session, so perform the equivalent spectral analysis
+     * directly on captured PCM: Hann window + radix-2 FFT + 20 logarithmic
+     * bands. Return a 0..100 pulse level for setMusicBrightness().
      */
     private fun originalMusicLevel(samples: ShortArray, count: Int): Int {
-        if (count <= 0) return 0
-        var energy = 0.0
-        for (i in 0 until count) {
-            val value = samples[i].toDouble()
-            energy += value * value
+        if (count < 256) return 0
+        val n = Integer.highestOneBit(count).coerceAtMost(2048)
+        if (n < 256) return 0
+        val real = DoubleArray(n)
+        val imag = DoubleArray(n)
+        for (i in 0 until n) {
+            val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
+            real[i] = samples[i].toDouble() / 32768.0 * window
         }
-        val meanSquare = energy / count
-        return (meanSquare.pow(0.24) - 10.0)
-            .toInt()
-            .coerceIn(0, 100)
+
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j xor bit
+            if (i < j) {
+                val tr = real[i]; real[i] = real[j]; real[j] = tr
+                val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
+            }
+        }
+
+        var size = 2
+        while (size <= n) {
+            val half = size shr 1
+            val angle = -2.0 * Math.PI / size
+            val stepR = kotlin.math.cos(angle)
+            val stepI = kotlin.math.sin(angle)
+            var base = 0
+            while (base < n) {
+                var wr = 1.0
+                var wi = 0.0
+                for (k in 0 until half) {
+                    val even = base + k
+                    val odd = even + half
+                    val tr = wr * real[odd] - wi * imag[odd]
+                    val ti = wr * imag[odd] + wi * real[odd]
+                    real[odd] = real[even] - tr
+                    imag[odd] = imag[even] - ti
+                    real[even] += tr
+                    imag[even] += ti
+                    val nextWr = wr * stepR - wi * stepI
+                    wi = wr * stepI + wi * stepR
+                    wr = nextWr
+                }
+                base += size
+            }
+            size = size shl 1
+        }
+
+        var weightedEnergy = 0.0
+        var weights = 0
+        val maxBin = n / 2
+        for (band in 0 until 20) {
+            val start = (2.0 * (maxBin / 2.0).pow(band / 20.0)).toInt().coerceAtLeast(1)
+            val end = (2.0 * (maxBin / 2.0).pow((band + 1) / 20.0)).toInt().coerceAtLeast(start + 1)
+                .coerceAtMost(maxBin)
+            var peak = 0.0
+            for (bin in start until end) {
+                val magnitude = kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
+                if (magnitude > peak) peak = magnitude
+            }
+            weightedEnergy += peak
+            weights++
+        }
+        val spectralLevel = if (weights == 0) 0.0 else weightedEnergy / weights
+        // Log compression keeps quiet playback responsive without clipping peaks.
+        return (kotlin.math.ln(1.0 + spectralLevel * 180.0) / kotlin.math.ln(181.0) * 100.0)
+            .toInt().coerceIn(0, 100)
     }
 
     private fun sendStatusError(message: String) {
