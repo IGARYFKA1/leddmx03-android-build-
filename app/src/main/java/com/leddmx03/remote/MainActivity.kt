@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var phoneMusicMode = false
     private var selectedMusicMode = 1
     private var voiceSensitivity = 100
+    private var musicDiyEnabled = false
     private var smoothedBass = 0f
     private var smoothedMid = 0f
     private var smoothedTreble = 0f
@@ -270,7 +271,38 @@ class MainActivity : Activity() {
             })
         }
         audioCard.addView(sensitivity)
-        audioCard.addView(text("Music захватывает системный звук после разрешения Android. Выбери «Весь экран» в системном окне — после этого можно переключаться между приложениями, не возвращаясь сюда. Android и отдельные приложения могут ограничивать захват.",12,muted))
+        audioCard.addView(text("Чувствительность Music",13,Color.WHITE,true),margin(-1,-2,0,12,0,0))
+        val musicSensitivityValue=text("220%",13,muted)
+        audioCard.addView(musicSensitivityValue)
+        val musicSensitivity=SeekBar(this).apply {
+            max=350; progress=170
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
+                    val gain=v+50
+                    musicSensitivityValue.text="$gain%"
+                    if(user) configureMusicService(gain, musicDiyEnabled, diyColors.firstOrNull() ?: Color.WHITE)
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        }
+        audioCard.addView(musicSensitivity)
+        val musicDiySwitch=Switch(this).apply {
+            text="DIY: дыхание выбранным цветом"
+            setTextColor(Color.WHITE)
+            isChecked=musicDiyEnabled
+            setOnCheckedChangeListener { _, checked ->
+                musicDiyEnabled=checked
+                configureMusicService(musicSensitivity.progress+50,checked,diyColors.firstOrNull() ?: Color.WHITE)
+            }
+        }
+        audioCard.addView(musicDiySwitch,margin(-1,-2,0,8,0,0))
+        audioCard.addView(button("Взять цвет №1 из DIY-палитры",false) {
+            configureMusicService(musicSensitivity.progress+50,musicDiyEnabled,diyColors.firstOrNull() ?: Color.WHITE)
+            say("Цвет светомузыки обновлён из DIY-палитры")
+        })
+        audioCard.addView(text("DIY-дыхание использует первый цвет палитры DIY и изменяет его яркость по уровню музыки. Обычный Music оставляет штатный музыкальный эффект контроллера.",12,muted))
+        audioCard.addView(text("Music захватывает системный звук после разрешения Android. После этого можно свернуть приложение и перейти в любое другое. Android и отдельные приложения могут ограничивать захват.",12,muted))
         audioCard.addView(button("▶ Запустить Music-захват",true) { selectPhoneMusicMode(true,audioState,modeTabs); startAudioCapture() },margin(-1,dp(48),0,8,0,4))
         audioCard.addView(button("■ Остановить Music-захват",false) { stopAudioCapture(); audioState.text="Music: остановлено" },margin(-1,dp(44),0,4,0,0))
         pageBodies[4].addView(audioCard,margin(-1,-2,0,0,0,18))
@@ -308,6 +340,16 @@ class MainActivity : Activity() {
         startActivityForResult(manager.createScreenCaptureIntent(),7001)
     }
 
+    private fun configureMusicService(gain:Int,diy:Boolean,color:Int) {
+        if(!audioStarted) return
+        val intent=Intent(this,AudioCaptureService::class.java)
+            .setAction(AudioCaptureService.ACTION_CONFIG)
+            .putExtra(AudioCaptureService.EXTRA_SENSITIVITY,gain.coerceIn(50,400))
+            .putExtra(AudioCaptureService.EXTRA_DIY_ENABLED,diy)
+            .putExtra(AudioCaptureService.EXTRA_DIY_COLOR,color)
+        try { startService(intent) } catch(e:Exception) { say("Не удалось обновить настройки Music: ${e.message}") }
+    }
+
     private fun setServiceMusicMode(mode:Int) {
         if(!audioStarted) return
         val intent=Intent(this,AudioCaptureService::class.java)
@@ -334,6 +376,9 @@ class MainActivity : Activity() {
                     .putExtra(AudioCaptureService.EXTRA_RESULT_DATA,data)
                     .putExtra(AudioCaptureService.EXTRA_DEVICE_ADDRESSES,addresses)
                     .putExtra(AudioCaptureService.EXTRA_MUSIC_MODE,selectedMusicMode-1)
+                    .putExtra(AudioCaptureService.EXTRA_SENSITIVITY,220)
+                    .putExtra(AudioCaptureService.EXTRA_DIY_ENABLED,musicDiyEnabled)
+                    .putExtra(AudioCaptureService.EXTRA_DIY_COLOR,diyColors.firstOrNull() ?: Color.WHITE)
                 try {
                     if(Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
                     audioStarted=true
