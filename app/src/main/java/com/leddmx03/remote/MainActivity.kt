@@ -973,8 +973,12 @@ class MainActivity : Activity() {
     }
     private fun modePacket(id:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x03,id.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun broadcast(packet:ByteArray) {
+        val isMusicPulse=packet.size>2 && packet[2]==0x01.toByte()
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
-        if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
+        if(targets.isEmpty()){
+            if(!isMusicPulse) say("Нет выбранных подключённых контроллеров")
+            return
+        }
         targets.forEach { target ->
             if(packet.size>2 && (packet[2]==0x07.toByte() || packet[2]==0x01.toByte())) {
                 val command=packet[2]
@@ -991,7 +995,7 @@ class MainActivity : Activity() {
             pending.add(target to (if(packet.size>2 && packet[2]==0x01.toByte()) packet.copyOf() else applyChannelOrder(packet,target.channelOrder).copyOf()))
         }
         handler.post { sendNext() }
-        say("Команда поставлена в очередь для устройств: ${targets.size}")
+        if(!isMusicPulse) say("Команда поставлена в очередь для устройств: ${targets.size}")
     }
     @Suppress("DEPRECATION")
     private fun sendNext() {
