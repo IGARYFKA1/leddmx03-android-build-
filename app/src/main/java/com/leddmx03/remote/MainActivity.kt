@@ -56,7 +56,10 @@ class MainActivity : Activity() {
 
         val filter = android.content.IntentFilter(AudioCaptureService.ACTION_LEVEL)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(audioReceiver, filter, RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(audioReceiver, filter)
+        else {
+            @Suppress("DEPRECATION")
+            registerReceiver(audioReceiver, filter)
+        }
 
         if (!LedBle.hasPermissions()) requestPermissions(LedBle.PERMISSIONS, REQ_BT)
     }
@@ -101,11 +104,25 @@ class MainActivity : Activity() {
             return
         }
         pendingMusicConfig = Triple(sensitivity.coerceIn(50, 400), diy, color)
+        if (!has(Manifest.permission.RECORD_AUDIO)) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_CAPTURE_AUDIO)
+            return
+        }
+        launchProjectionForPendingMusic()
+    }
+
+    private fun launchProjectionForPendingMusic() {
+        if (pendingMusicConfig == null) return
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(), REQ_PROJECTION)
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        if (code == REQ_CAPTURE_AUDIO) {
+            if (has(Manifest.permission.RECORD_AUDIO)) launchProjectionForPendingMusic()
+            else web.evaluateJavascript("window.onNativeAudioLevel && window.onNativeAudioLevel(0, 'Нет разрешения на захват аудио')", null)
+            return
+        }
         if (code == REQ_MIC) {
             val req = pendingMic ?: return
             pendingMic = null
@@ -179,5 +196,6 @@ class MainActivity : Activity() {
         const val REQ_MIC = 2
         const val REQ_NOTIFY = 3
         const val REQ_PROJECTION = 4
+        const val REQ_CAPTURE_AUDIO = 5
     }
 }
