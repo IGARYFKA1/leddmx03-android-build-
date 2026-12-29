@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: leddmx03-release
+  cancel-in-progress: true
+
 jobs:
   build:
     environment: ANDROID_KEYSTORE_BASE64
