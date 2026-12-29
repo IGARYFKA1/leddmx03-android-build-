@@ -44,6 +44,7 @@ class AudioCaptureService : Service() {
         private const val SAMPLE_RATE = 44100
         private const val FRAME_SAMPLES = 2048
         private const val OUTPUT_INTERVAL_MS = 100L
+        @Volatile var isRunning = false
     }
 
     @Volatile private var running = false
@@ -176,6 +177,7 @@ class AudioCaptureService : Service() {
         }
 
         running = true
+        isRunning = true
         worker = Thread({
             val samples = ShortArray(FRAME_SAMPLES)
             var lastOutputAt = 0L
@@ -325,6 +327,7 @@ class AudioCaptureService : Service() {
 
     override fun onDestroy() {
         running = false
+        isRunning = false
         try { record?.stop() } catch (_: Exception) {}
         try { worker?.join(500) } catch (_: Exception) {}
         try { record?.release() } catch (_: Exception) {}
