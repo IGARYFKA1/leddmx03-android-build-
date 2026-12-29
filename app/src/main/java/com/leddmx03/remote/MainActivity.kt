@@ -615,7 +615,7 @@ class MainActivity : Activity() {
             override fun onStartTrackingTouch(s:SeekBar?){}; override fun onStopTrackingTouch(s:SeekBar?){}
         }) })
         val grid=GridLayout(this).apply { columnCount=2 }
-        listOf("Прыжки" to "jump","Плавный переход" to "fade","Дыхание" to "breathe","Мерцание" to "strobe","Радуга" to "rainbow").forEach { p ->
+        listOf("Прыжки" to "jump","Плавный переход" to "fade","Дыхание · выбранный цвет" to "breathe","Дыхание · палитра" to "breathe-cycle","Мерцание" to "strobe","Радуга" to "rainbow").forEach { p ->
             grid.addView(button(p.first,false){startDiy(p.second)},GridLayout.LayoutParams().apply {
                 width=0;height=dp(46);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f);setMargins(dp(3),dp(3),dp(3),dp(3))
             })
@@ -736,6 +736,8 @@ class MainActivity : Activity() {
                     "jump"->colors[index]
                     "strobe"->if((elapsed/interval)%2L==0L)colors[((elapsed/interval)%colors.size).toInt()] else Color.BLACK
                     "fade"->mixDiyColor(colors[index],colors[(index+1)%colors.size],phase)
+                    "breathe"->mixDiyColor(Color.BLACK,colors[0],((1.0-kotlin.math.cos(phase*Math.PI*2))/2.0).toFloat())
+                    "breathe-cycle"->mixDiyColor(Color.BLACK,colors[index],((1.0-kotlin.math.cos(phase*Math.PI*2))/2.0).toFloat())
                     "rainbow"->Color.HSVToColor(floatArrayOf(((elapsed%(diyPeriod*1000L))*360f/(diyPeriod*1000L)).coerceIn(0f,359.9f),1f,1f))
                     else->mixDiyColor(Color.BLACK,colors[index],((1.0-kotlin.math.cos(phase*Math.PI*2))/2.0).toFloat())
                 }
