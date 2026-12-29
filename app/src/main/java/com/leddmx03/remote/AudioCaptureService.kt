@@ -37,6 +37,10 @@ class AudioCaptureService : Service() {
     companion object {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
         const val ACTION_SET_MODE = "com.leddmx03.remote.SET_MUSIC_MODE"
+        const val ACTION_CONFIG = "com.leddmx03.remote.CONFIG_MUSIC"
+        const val EXTRA_SENSITIVITY = "music_sensitivity"
+        const val EXTRA_DIY_ENABLED = "music_diy_enabled"
+        const val EXTRA_DIY_COLOR = "music_diy_color"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_DEVICE_ADDRESSES = "device_addresses"
@@ -58,6 +62,10 @@ class AudioCaptureService : Service() {
     private val characteristicByAddress = java.util.concurrent.ConcurrentHashMap<String, BluetoothGattCharacteristic>()
     @Volatile private var selectedMode = 0
     @Volatile private var lastPulseAt = 0L
+    @Volatile private var sensitivity = 220
+    @Volatile private var diyMusicEnabled = false
+    @Volatile private var diyColor = android.graphics.Color.WHITE
+    @Volatile private var smoothedLevel = 0f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,6 +74,12 @@ class AudioCaptureService : Service() {
         if (intent.action == ACTION_SET_MODE) {
             selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
             gattByAddress.keys.toList().forEach { sendControllerPacket(it, musicModePacket(selectedMode)) }
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_CONFIG) {
+            sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 400)
+            diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
+            diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
@@ -329,12 +343,21 @@ class AudioCaptureService : Service() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
         lastPulseAt = now
-        val value = level.coerceIn(0, 100)
-        val scaled = value * 32 / 100
-        val packet = byteArrayOf(
-            0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01,
-            0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
-        )
+        val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
+        smoothedLevel = smoothedLevel * 0.58f + boosted * 0.42f
+        val value = smoothedLevel.toInt().coerceIn(0, 100)
+        val packet = if (diyMusicEnabled) {
+            val r = android.graphics.Color.red(diyColor) * value / 100
+            val g = android.graphics.Color.green(diyColor) * value / 100
+            val b = android.graphics.Color.blue(diyColor) * value / 100
+            byteArrayOf(0x7B,0xFF.toByte(),0x07,r.toByte(),g.toByte(),b.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+        } else {
+            val scaled = value * 32 / 100
+            byteArrayOf(
+                0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01,
+                0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
+            )
+        }
         gattByAddress.keys.toList().forEach { address ->
             sendControllerPacket(address, packet)
         }
