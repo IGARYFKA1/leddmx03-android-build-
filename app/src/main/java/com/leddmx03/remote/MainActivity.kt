@@ -222,8 +222,8 @@ class MainActivity : Activity() {
         val audioTitle=sectionTitle("Светомузыка","Реакция на звук, который воспроизводится другими приложениями")
         pageBodies[4].addView(audioTitle)
         val audioCard=card()
-        audioCard.addView(text("Источник: системное воспроизведение Android 10+.",13,Color.WHITE,true))
-        audioCard.addView(text("Android запросит разрешение на захват звука. Некоторые приложения запрещают его захват; в таком случае режим не получит их аудио.",12,muted))
+        audioCard.addView(text("Источник: весь доступный системный звук Android 10+ — музыка, видео и игры. Выбирать приложение не нужно.",13,Color.WHITE,true))
+        audioCard.addView(text("В системном окне выбери «Весь экран», если Android предлагает выбор источника. После разрешения можно свернуть LEDDMX-03: захват продолжится в фоновой службе. Некоторые приложения могут запрещать захват аудио.",12,muted))
         val audioState=text("Остановлено",13,muted,true)
         audioCard.addView(audioState)
         audioCard.addView(button("▶ Запустить светомузыку",true) { startAudioCapture() },margin(-1,dp(48),0,8,0,4))
@@ -311,7 +311,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        stopAudioCapture()
+        // Keep MediaProjection alive in the foreground service when Activity is closed or recreated.
         audioReceiver?.let { try { unregisterReceiver(it) } catch (_:Exception) {} }
         audioReceiver=null
         super.onDestroy()
