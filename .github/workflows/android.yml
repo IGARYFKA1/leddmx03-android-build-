@@ -2,7 +2,7 @@ name: Build LEDDMX-03 APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, wall-led-port]
   workflow_dispatch:
 
 permissions:
@@ -54,6 +54,7 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 14
       - name: Publish public GitHub release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
