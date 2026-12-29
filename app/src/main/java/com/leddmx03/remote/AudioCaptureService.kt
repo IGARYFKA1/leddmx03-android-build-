@@ -29,7 +29,6 @@ import kotlin.math.pow
 class AudioCaptureService : Service() {
     companion object {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
-        const val ACTION_SET_MODE = "com.leddmx03.remote.SET_MUSIC_MODE"
         const val ACTION_CONFIG = "com.leddmx03.remote.CONFIG_MUSIC"
         const val EXTRA_SENSITIVITY = "music_sensitivity"
         const val EXTRA_DIY_ENABLED = "music_diy_enabled"
@@ -37,7 +36,8 @@ class AudioCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_DEVICE_ADDRESSES = "device_addresses"
-        const val EXTRA_MUSIC_MODE = "music_mode"
+        const val EXTRA_SHOW_MODE = "show_mode"
+        const val EXTRA_PALETTE = "show_palette"
         const val ACTION_STOP = "com.leddmx03.remote.STOP_PHONE_MUSIC"
         private const val CHANNEL = "audio_capture"
         private const val NOTIFICATION_ID = 41
@@ -52,7 +52,11 @@ class AudioCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var worker: Thread? = null
     
-    @Volatile private var selectedMode = 0
+    @Volatile private var selectedMode = "show"
+    @Volatile private var palette = intArrayOf(0xFFFF00A0.toInt(), 0xFF00E5FF.toInt(), 0xFF8000FF.toInt(), 0xFFFF2BD6.toInt(), 0xFF00FF9C.toInt())
+    private var previousLevel = 0f
+    private var lastBeatAt = 0L
+    private var beatCount = 0
     @Volatile private var lastPulseAt = 0L
     @Volatile private var sensitivity = 220
     @Volatile private var diyMusicEnabled = false
@@ -64,19 +68,17 @@ class AudioCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) return START_NOT_STICKY
         if (intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        if (intent.action == ACTION_SET_MODE) {
-            selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
-            LedBle.writeAll(musicModePacket(selectedMode))
-            return START_NOT_STICKY
-        }
         if (intent.action == ACTION_CONFIG) {
             sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 400)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
+            selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
+            palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
-        selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
+        selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
+        palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -187,8 +189,8 @@ class AudioCaptureService : Service() {
                 if (count > 0) {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastOutputAt >= OUTPUT_INTERVAL_MS) {
-                        val level = originalMusicLevel(samples, count)
-                        sendMusicPulse(level)
+                        val bands = originalMusicLevel(samples, count)
+                        sendMusicPulse(bands)
                         lastOutputAt = now
                     }
                 } else if (count == AudioRecord.ERROR_DEAD_OBJECT ||
@@ -203,24 +205,22 @@ class AudioCaptureService : Service() {
         }, "LEDDMX-original-music-analysis").also { it.start() }
     }
 
+    private data class AudioBands(val level: Int, val bass: Int, val mid: Int, val high: Int)
+
     /**
-     * Phone Music mode: the original app fed Visualizer FFT frames into
-     * VisualizerView.updateVisualizer(). The system-playback source has no
-     * MediaPlayer audio session, so perform the equivalent spectral analysis
-     * directly on captured PCM: Hann window + radix-2 FFT + 20 logarithmic
-     * bands. Return a 0..100 pulse level for setMusicBrightness().
+     * Hann-windowed radix-2 FFT. Returns overall energy and three spectral bands
+     * used by Wall LED's six music-show modes.
      */
-    private fun originalMusicLevel(samples: ShortArray, count: Int): Int {
-        if (count < 256) return 0
+    private fun originalMusicLevel(samples: ShortArray, count: Int): AudioBands {
+        if (count < 256) return AudioBands(0, 0, 0, 0)
         val n = Integer.highestOneBit(count).coerceAtMost(2048)
-        if (n < 256) return 0
+        if (n < 256) return AudioBands(0, 0, 0, 0)
         val real = DoubleArray(n)
         val imag = DoubleArray(n)
         for (i in 0 until n) {
             val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
             real[i] = samples[i].toDouble() / 32768.0 * window
         }
-
         var j = 0
         for (i in 1 until n) {
             var bit = n shr 1
@@ -231,7 +231,6 @@ class AudioCaptureService : Service() {
                 val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
             }
         }
-
         var size = 2
         while (size <= n) {
             val half = size shr 1
@@ -240,68 +239,82 @@ class AudioCaptureService : Service() {
             val stepI = kotlin.math.sin(angle)
             var base = 0
             while (base < n) {
-                var wr = 1.0
-                var wi = 0.0
+                var wr = 1.0; var wi = 0.0
                 for (k in 0 until half) {
-                    val even = base + k
-                    val odd = even + half
+                    val even = base + k; val odd = even + half
                     val tr = wr * real[odd] - wi * imag[odd]
                     val ti = wr * imag[odd] + wi * real[odd]
-                    real[odd] = real[even] - tr
-                    imag[odd] = imag[even] - ti
-                    real[even] += tr
-                    imag[even] += ti
+                    real[odd] = real[even] - tr; imag[odd] = imag[even] - ti
+                    real[even] += tr; imag[even] += ti
                     val nextWr = wr * stepR - wi * stepI
-                    wi = wr * stepI + wi * stepR
-                    wr = nextWr
+                    wi = wr * stepI + wi * stepR; wr = nextWr
                 }
                 base += size
             }
             size = size shl 1
         }
-
-        var weightedEnergy = 0.0
-        var weights = 0
-        val maxBin = n / 2
-        for (band in 0 until 20) {
-            val start = (2.0 * (maxBin / 2.0).pow(band / 20.0)).toInt().coerceAtLeast(1)
-            val end = (2.0 * (maxBin / 2.0).pow((band + 1) / 20.0)).toInt().coerceAtLeast(start + 1)
-                .coerceAtMost(maxBin)
-            var peak = 0.0
-            for (bin in start until end) {
-                val magnitude = kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
-                if (magnitude > peak) peak = magnitude
-            }
-            weightedEnergy += peak
-            weights++
+        val hz = SAMPLE_RATE.toDouble() / n
+        fun bandEnergy(lowHz: Double, highHz: Double): Double {
+            val first = (lowHz / hz).toInt().coerceAtLeast(1)
+            val last = (highHz / hz).toInt().coerceAtMost(n / 2)
+            if (last < first) return 0.0
+            var sum = 0.0
+            for (bin in first..last) sum += kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
+            return sum / (last - first + 1)
         }
-        val spectralLevel = if (weights == 0) 0.0 else weightedEnergy / weights
-        // Log compression keeps quiet playback responsive without clipping peaks.
-        return (kotlin.math.ln(1.0 + spectralLevel * 180.0) / kotlin.math.ln(181.0) * 100.0)
-            .toInt().coerceIn(0, 100)
+        var weighted = 0.0
+        for (band in 0 until 20) {
+            val lo = 30.0 * (8000.0 / 30.0).pow(band / 20.0)
+            val hi = 30.0 * (8000.0 / 30.0).pow((band + 1) / 20.0)
+            weighted += bandEnergy(lo, hi)
+        }
+        fun compress(x: Double) = (kotlin.math.ln(1.0 + x * 360.0) / kotlin.math.ln(361.0) * 100.0).toInt().coerceIn(0, 100)
+        return AudioBands(
+            compress(weighted / 20.0),
+            compress(bandEnergy(35.0, 180.0)),
+            compress(bandEnergy(180.0, 2000.0)),
+            compress(bandEnergy(2000.0, 8000.0))
+        )
     }
 
-    private fun musicModePacket(mode: Int) = byteArrayOf(
-        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(0, 3).toByte(), 0x01,
-        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
-    )
-
-    private fun sendMusicPulse(level: Int) {
+    private fun sendMusicPulse(bands: AudioBands) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
         lastPulseAt = now
-        val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
-        smoothedLevel = smoothedLevel * 0.58f + boosted * 0.42f
+        val level = (bands.level * sensitivity / 100f).coerceIn(0f, 100f)
+        val bass = (bands.bass * sensitivity / 100f).coerceIn(0f, 100f)
+        val mid = (bands.mid * sensitivity / 100f).coerceIn(0f, 100f)
+        val high = (bands.high * sensitivity / 100f).coerceIn(0f, 100f)
+        smoothedLevel = smoothedLevel * 0.58f + level * 0.42f
         val value = smoothedLevel.toInt().coerceIn(0, 100)
-        val packet = if (diyMusicEnabled) {
-            val r = android.graphics.Color.red(diyColor) * value / 100
-            val g = android.graphics.Color.green(diyColor) * value / 100
-            val b = android.graphics.Color.blue(diyColor) * value / 100
-            byteArrayOf(0x7B, 0xFF.toByte(), 0x07, r.toByte(), g.toByte(), b.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
+        val beat = level > previousLevel * 1.24f && level > 20f && now - lastBeatAt > 260L
+        previousLevel = previousLevel * 0.72f + level * 0.28f
+        if (beat) { beatCount++; lastBeatAt = now }
+        val colors = palette.ifEmpty { intArrayOf(android.graphics.Color.WHITE) }
+        fun scale(color: Int, amount: Float): IntArray = intArrayOf(
+            (android.graphics.Color.red(color) * amount).toInt().coerceIn(0, 255),
+            (android.graphics.Color.green(color) * amount).toInt().coerceIn(0, 255),
+            (android.graphics.Color.blue(color) * amount).toInt().coerceIn(0, 255)
+        )
+        val rgb = if (diyMusicEnabled) {
+            scale(diyColor, value / 100f)
         } else {
-            val scaled = value * 32 / 100
-            byteArrayOf(0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01, 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
+            when (selectedMode) {
+                "spectrum" -> intArrayOf((bass * 2.55f).toInt(), (mid * 2.55f).toInt(), (high * 2.55f).toInt())
+                "strobe" -> if (now - lastBeatAt < 115L) scale(colors[beatCount.mod(colors.size)], 1f) else intArrayOf(0, 0, 0)
+                "bass" -> scale(colors[(beatCount / 4).mod(colors.size)], bass / 100f)
+                "pulse" -> scale(colors[((now / 3200L).toInt()).mod(colors.size)], bass / 100f)
+                "wave" -> scale(colors[beatCount.mod(colors.size)], (0.25f + value / 135f).coerceIn(0f, 1f))
+                else -> {
+                    val base = if (beat && beatCount % 4 == 1) android.graphics.Color.WHITE else colors[beatCount.mod(colors.size)]
+                    scale(base, (0.2f + value / 125f).coerceIn(0f, 1f))
+                }
+            }
         }
+        val packet = byteArrayOf(
+            0x7B, 0xFF.toByte(), 0x07, rgb[0].toByte(), rgb[1].toByte(), rgb[2].toByte(),
+            0x00, 0xFF.toByte(), 0xBF.toByte()
+        )
         LedBle.writeAll(packet)
         sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName).putExtra("level", value))
     }
