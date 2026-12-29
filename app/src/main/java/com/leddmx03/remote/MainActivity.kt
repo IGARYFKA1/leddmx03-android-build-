@@ -248,6 +248,7 @@ class MainActivity : Activity() {
         }
         showTab(0)
         setContentView(root)
+        registerAudioReceiver()
         askPermissions()
     }
 
@@ -291,6 +292,7 @@ class MainActivity : Activity() {
         audioReceiver=object:BroadcastReceiver() {
             override fun onReceive(context:Context?,intent:Intent?) {
                 if(intent?.action!=AudioCaptureService.ACTION_LEVEL)return
+                intent.getStringExtra("error")?.let { say(it); return }
                 val bass=intent.getFloatExtra("bass",0f)
                 val mid=intent.getFloatExtra("mid",0f)
                 val treble=intent.getFloatExtra("treble",0f)
