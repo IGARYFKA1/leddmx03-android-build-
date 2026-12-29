@@ -22,7 +22,8 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var pendingMic: PermissionRequest? = null
     private var askedNotifications = false
-    private var pendingMusicConfig: Triple<Int, Boolean, Int>? = null
+    private data class PhoneMusicConfig(val sensitivity: Int, val diy: Boolean, val color: Int, val mode: String, val palette: IntArray)
+    private var pendingMusicConfig: PhoneMusicConfig? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,9 +80,11 @@ class MainActivity : Activity() {
                     putExtra(AudioCaptureService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(AudioCaptureService.EXTRA_RESULT_DATA, data)
                     putExtra(AudioCaptureService.EXTRA_DEVICE_ADDRESSES, addresses)
-                    putExtra(AudioCaptureService.EXTRA_SENSITIVITY, config.first)
-                    putExtra(AudioCaptureService.EXTRA_DIY_ENABLED, config.second)
-                    putExtra(AudioCaptureService.EXTRA_DIY_COLOR, config.third)
+                    putExtra(AudioCaptureService.EXTRA_SENSITIVITY, config.sensitivity)
+                    putExtra(AudioCaptureService.EXTRA_DIY_ENABLED, config.diy)
+                    putExtra(AudioCaptureService.EXTRA_DIY_COLOR, config.color)
+                    putExtra(AudioCaptureService.EXTRA_SHOW_MODE, config.mode)
+                    putExtra(AudioCaptureService.EXTRA_PALETTE, config.palette)
                 }
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
             } else web.evaluateJavascript("window.onNativeAudioLevel && window.onNativeAudioLevel(0, 'Захват аудио отменён')", null)
@@ -98,17 +101,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun beginSystemMusic(sensitivity: Int, diy: Boolean, color: Int) {
+    private fun beginSystemMusic(sensitivity: Int, diy: Boolean, color: Int, mode: String, paletteCsv: String) {
         if (LedBle.readyAddresses.isEmpty()) {
             Toast.makeText(this, "Сначала подключите контроллер", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingMusicConfig = Triple(sensitivity.coerceIn(50, 400), diy, color)
+        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv))
         if (!has(Manifest.permission.RECORD_AUDIO)) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_CAPTURE_AUDIO)
             return
         }
         launchProjectionForPendingMusic()
+    }
+
+    private fun parsePalette(csv: String): IntArray {
+        val parsed = csv.split(',').mapNotNull { try { android.graphics.Color.parseColor(it.trim()) } catch (_: Exception) { null } }
+        return (parsed.ifEmpty { listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE) }).toIntArray()
     }
 
     private fun launchProjectionForPendingMusic() {
@@ -164,22 +172,26 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun startSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String) {
+        fun startSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            runOnUiThread { beginSystemMusic(sensitivity, diy, color) }
+            runOnUiThread { beginSystemMusic(sensitivity, diy, color, mode, paletteCsv) }
         }
 
         @JavascriptInterface
-        fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String) {
+        fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            val i = Intent(this@MainActivity, AudioCaptureService::class.java).apply {
-                action = AudioCaptureService.ACTION_CONFIG
-                putExtra(AudioCaptureService.EXTRA_SENSITIVITY, sensitivity)
-                putExtra(AudioCaptureService.EXTRA_DIY_ENABLED, diy)
-                putExtra(AudioCaptureService.EXTRA_DIY_COLOR, color)
-            }
-            if (AudioCaptureService.isRunning) startService(i)
-            else pendingMusicConfig = Triple(sensitivity.coerceIn(50, 400), diy, color)
+            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv))
+            if (AudioCaptureService.isRunning) {
+                val i = Intent(this@MainActivity, AudioCaptureService::class.java).apply {
+                    action = AudioCaptureService.ACTION_CONFIG
+                    putExtra(AudioCaptureService.EXTRA_SENSITIVITY, config.sensitivity)
+                    putExtra(AudioCaptureService.EXTRA_DIY_ENABLED, config.diy)
+                    putExtra(AudioCaptureService.EXTRA_DIY_COLOR, config.color)
+                    putExtra(AudioCaptureService.EXTRA_SHOW_MODE, config.mode)
+                    putExtra(AudioCaptureService.EXTRA_PALETTE, config.palette)
+                }
+                startService(i)
+            } else pendingMusicConfig = config
         }
 
         @JavascriptInterface
