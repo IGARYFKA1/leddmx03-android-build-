@@ -4,6 +4,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -31,6 +37,10 @@ class AudioCaptureService : Service() {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_DEVICE_ADDRESSES = "device_addresses"
+        const val EXTRA_MUSIC_MODE = "music_mode"
+        private val SERVICE_UUID = java.util.UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb")
+        private val CHARACTERISTIC_UUID = java.util.UUID.fromString("0000ffe1-0000-1000-8000-00805f9b34fb")
         private const val CHANNEL = "audio_capture"
         private const val NOTIFICATION_ID = 41
         private const val SAMPLE_RATE = 44100
@@ -42,12 +52,18 @@ class AudioCaptureService : Service() {
     private var record: AudioRecord? = null
     private var projection: MediaProjection? = null
     private var worker: Thread? = null
+    private val gattByAddress = java.util.concurrent.ConcurrentHashMap<String, BluetoothGatt>()
+    private val characteristicByAddress = java.util.concurrent.ConcurrentHashMap<String, BluetoothGattCharacteristic>()
+    @Volatile private var selectedMode = 0
+    @Volatile private var lastPulseAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_NOT_STICKY
         if (intent == null) return START_NOT_STICKY
+        selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
+        connectControllers(intent.getStringArrayExtra(EXTRA_DEVICE_ADDRESSES) ?: emptyArray())
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -149,11 +165,7 @@ class AudioCaptureService : Service() {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastOutputAt >= OUTPUT_INTERVAL_MS) {
                         val level = originalMusicLevel(samples, count)
-                        sendBroadcast(
-                            Intent(ACTION_LEVEL)
-                                .setPackage(packageName)
-                                .putExtra("music_level", level)
-                        )
+                        sendMusicPulse(level)
                         lastOutputAt = now
                     }
                 } else if (count == AudioRecord.ERROR_DEAD_OBJECT ||
@@ -245,6 +257,89 @@ class AudioCaptureService : Service() {
             .toInt().coerceIn(0, 100)
     }
 
+    /**
+     * The Activity owns the UI only. BLE links and music output are owned by
+     * this foreground service, so they survive Activity destruction.
+     */
+    @Suppress("MissingPermission")
+    private fun connectControllers(addresses: Array<String>) {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            sendStatusError("Нет разрешения Bluetooth Connect для фоновой службы")
+            return
+        }
+        val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            ?: run { sendStatusError("Bluetooth-адаптер недоступен"); return }
+        addresses.distinct().forEach { address ->
+            if (gattByAddress.containsKey(address)) return@forEach
+            try {
+                val device = adapter.getRemoteDevice(address)
+                val gatt = if (Build.VERSION.SDK_INT >= 23)
+                    device.connectGatt(this, false, controllerCallback, BluetoothDevice.TRANSPORT_LE)
+                else device.connectGatt(this, false, controllerCallback)
+                if (gatt != null) gattByAddress[address] = gatt
+            } catch (e: Exception) {
+                sendStatusError("Не удалось подключить $address: ${e.message}")
+            }
+        }
+        if (addresses.isEmpty()) sendStatusError("Не переданы адреса подключённых контроллеров для Music")
+    }
+
+    private val controllerCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                try { gatt.discoverServices() } catch (_: Exception) {}
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                val address = gatt.device.address
+                characteristicByAddress.remove(address)
+                gattByAddress.remove(address)
+                try { gatt.close() } catch (_: Exception) {}
+            }
+        }
+
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+            val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(CHARACTERISTIC_UUID)
+                ?: return
+            characteristicByAddress[gatt.device.address] = characteristic
+            sendControllerPacket(gatt.device.address, musicModePacket(selectedMode))
+        }
+    }
+
+    private fun musicModePacket(mode: Int) = byteArrayOf(
+        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(0, 3).toByte(), 0x01,
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
+    )
+
+    private fun sendMusicPulse(level: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
+        lastPulseAt = now
+        val value = level.coerceIn(0, 100)
+        val scaled = value * 32 / 100
+        val packet = byteArrayOf(
+            0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01,
+            0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
+        )
+        gattByAddress.keys.toList().forEach { address ->
+            sendControllerPacket(address, packet)
+        }
+    }
+
+    @Suppress("DEPRECATION", "MissingPermission")
+    private fun sendControllerPacket(address: String, packet: ByteArray) {
+        val gatt = gattByAddress[address] ?: return
+        val characteristic = characteristicByAddress[address] ?: return
+        try {
+            characteristic.value = packet
+            characteristic.writeType =
+                if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            gatt.writeCharacteristic(characteristic)
+        } catch (_: Exception) { }
+    }
+
     private fun sendStatusError(message: String) {
         sendBroadcast(
             Intent(ACTION_LEVEL)
@@ -275,6 +370,9 @@ class AudioCaptureService : Service() {
         worker = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+        characteristicByAddress.clear()
+        gattByAddress.values.toList().forEach { try { it.disconnect(); it.close() } catch (_: Exception) {} }
+        gattByAddress.clear()
         super.onDestroy()
     }
 }
