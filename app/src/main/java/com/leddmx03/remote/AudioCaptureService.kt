@@ -7,6 +7,7 @@ import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothManager
@@ -35,6 +36,7 @@ import kotlin.math.pow
 class AudioCaptureService : Service() {
     companion object {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
+        const val ACTION_SET_MODE = "com.leddmx03.remote.SET_MUSIC_MODE"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_DEVICE_ADDRESSES = "device_addresses"
@@ -60,8 +62,14 @@ class AudioCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (running) return START_NOT_STICKY
         if (intent == null) return START_NOT_STICKY
+        if (running) {
+            if (intent.action == ACTION_SET_MODE) {
+                selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
+                gattByAddress.keys.toList().forEach { sendControllerPacket(it, musicModePacket(selectedMode)) }
+            }
+            return START_NOT_STICKY
+        }
         selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
         connectControllers(intent.getStringArrayExtra(EXTRA_DEVICE_ADDRESSES) ?: emptyArray())
         createNotificationChannel()
