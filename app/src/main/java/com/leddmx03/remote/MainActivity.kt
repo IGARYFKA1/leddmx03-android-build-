@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var wheel: ColorWheel
     private lateinit var favoriteList: LinearLayout
     private var brightness = 100
+    private var brightnessControl: SeekBar? = null
     private var effectSpeed = 50
     private var effectCategory = "all"
     private var selectedFamily: String? = null
@@ -128,6 +129,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s:SeekBar?) {}
             })
         }
+        brightnessControl = bright
         colorCard.addView(bright)
         colorCard.addView(sectionTitle("Готовые цвета","Нажми для моментального применения"))
         val presetGrid = GridLayout(this).apply { columnCount=6 }
@@ -337,27 +339,50 @@ class MainActivity : Activity() {
     private fun saveFavorite() {
         val arr=org.json.JSONArray(prefs.getString("favorites","[]") ?: "[]")
         val hex=String.format("#%06X",0xFFFFFF and Color.rgb(rgb[0],rgb[1],rgb[2]))
-        for(i in 0 until arr.length()) if(arr.optString(i)==hex) { say("Цвет уже сохранён"); return }
-        arr.put(hex); prefs.edit().putString("favorites",arr.toString()).apply(); renderFavorites()
+        for(i in 0 until arr.length()) {
+            val item=arr.optJSONObject(i)
+            val oldColor=if(item!=null) item.optString("color") else arr.optString(i)
+            val oldBrightness=if(item!=null) item.optInt("brightness",100) else 100
+            if(oldColor.equals(hex,true) && oldBrightness==brightness) {
+                say("Этот цвет с такой яркостью уже сохранён"); return
+            }
+        }
+        arr.put(org.json.JSONObject().put("color",hex).put("brightness",brightness))
+        prefs.edit().putString("favorites",arr.toString()).apply()
+        renderFavorites()
+        say("Цвет и яркость сохранены")
     }
     private fun renderFavorites() {
         if(!::favoriteList.isInitialized) return
         favoriteList.removeAllViews()
         val arr=org.json.JSONArray(prefs.getString("favorites","[]") ?: "[]")
         for(i in 0 until arr.length()) {
-            val value=arr.optString(i)
+            val item=arr.optJSONObject(i)
+            val value=if(item!=null) item.optString("color","#FFFFFF") else arr.optString(i)
+            val savedBrightness=if(item!=null) item.optInt("brightness",100).coerceIn(0,100) else 100
             val color=try { Color.parseColor(value) } catch(e:Exception) { Color.WHITE }
+            val entry=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
             val swatch=View(this).apply {
                 background=rounded(color,7)
-                contentDescription=value
-                setOnClickListener { setRgb(Color.red(color),Color.green(color),Color.blue(color),true) }
+                contentDescription="$value, яркость $savedBrightness%"
+                setOnClickListener {
+                    brightness=savedBrightness
+                    brightnessControl?.progress=savedBrightness
+                    setRgb(Color.red(color),Color.green(color),Color.blue(color),true)
+                    say("Избранный цвет применён · яркость $savedBrightness%")
+                }
                 setOnLongClickListener {
                     val next=org.json.JSONArray()
-                    for(j in 0 until arr.length()) if(j!=i) next.put(arr.optString(j))
-                    prefs.edit().putString("favorites",next.toString()).apply(); renderFavorites(); true
+                    for(j in 0 until arr.length()) if(j!=i) next.put(arr.get(j))
+                    prefs.edit().putString("favorites",next.toString()).apply()
+                    renderFavorites()
+                    true
                 }
             }
-            favoriteList.addView(swatch,LinearLayout.LayoutParams(dp(36),dp(36)).apply { setMargins(dp(4),dp(4),dp(4),dp(4)) })
+            entry.addView(swatch,LinearLayout.LayoutParams(dp(36),dp(32)))
+            entry.addView(text("$savedBrightness%",10,muted))
+            entry.setOnLongClickListener { swatch.performLongClick() }
+            favoriteList.addView(entry,LinearLayout.LayoutParams(dp(48),dp(52)).apply { setMargins(dp(3),dp(3),dp(3),dp(3)) })
         }
     }
     private inner class ColorWheel(ctx:android.content.Context):View(ctx) {
