@@ -243,10 +243,10 @@ class MainActivity : Activity() {
             modeGrid.addView(button("♫   $mode",true) {
                 selectedMusicMode=mode
                 if(phoneMusicMode) {
-                    broadcast(musicControlModePacket(mode))
+                    broadcast(musicControlModePacket(mode-1))
                     if(!audioStarted) startAudioCapture()
                 } else {
-                    broadcast(voiceControlModePacket(mode))
+                    broadcast(voiceControlModePacket(mode-1))
                 }
                 say("Выбран режим $mode: ${if(phoneMusicMode) "Music" else "Voice"}")
             },GridLayout.LayoutParams().apply {
@@ -999,7 +999,7 @@ class MainActivity : Activity() {
     // Original LED LAMP / LEDDMX-03 music pulse: setMusicBrightness().
     // Opcode 0x01 flag byte 0x01 triggers the controller's music-reactive walk.
     private fun voiceControlModePacket(mode:Int):ByteArray =
-        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(1,4).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(0,3).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
 
     private fun musicControlModePacket(mode:Int):ByteArray =
         byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(1,4).toByte(),0x01,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
@@ -1015,11 +1015,11 @@ class MainActivity : Activity() {
             b.alpha=if((i==1)==music) 1f else 0.55f
         }
         if(music) {
-            broadcast(musicControlModePacket(selectedMusicMode))
+            broadcast(musicControlModePacket(selectedMusicMode-1))
             if(!audioStarted) say("Для Music потребуется одно системное разрешение на захват всего экрана.")
         } else {
             if(audioStarted) stopAudioCapture()
-            broadcast(voiceControlModePacket(selectedMusicMode))
+            broadcast(voiceControlModePacket(selectedMusicMode-1))
             broadcast(voiceSensitivityPacket(voiceSensitivity))
         }
     }
