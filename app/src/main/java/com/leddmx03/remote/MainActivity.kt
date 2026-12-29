@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private var audioStarted = false
     private var phoneMusicMode = false
     private var selectedMusicMode = 1
+    private var voiceSensitivity = 100
     private var smoothedBass = 0f
     private var smoothedMid = 0f
     private var smoothedTreble = 0f
@@ -262,7 +263,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
                     sensitivityValue.text="$v"
-                    if(user && !phoneMusicMode) broadcast(voiceSensitivityPacket(v))
+                    if(user && !phoneMusicMode) { voiceSensitivity=v; broadcast(voiceSensitivityPacket(v)) }
                 }
                 override fun onStartTrackingTouch(s:SeekBar?) {}
                 override fun onStopTrackingTouch(s:SeekBar?) {}
@@ -1019,7 +1020,7 @@ class MainActivity : Activity() {
         } else {
             if(audioStarted) stopAudioCapture()
             broadcast(voiceControlModePacket(selectedMusicMode))
-            broadcast(voiceSensitivityPacket(100))
+            broadcast(voiceSensitivityPacket(voiceSensitivity))
         }
     }
 
