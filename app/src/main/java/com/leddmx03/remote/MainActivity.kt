@@ -975,19 +975,19 @@ class MainActivity : Activity() {
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
-        if(packet.size>2 && (packet[2]==0x07.toByte() || packet[2]==0x01.toByte())) {
-            val command=packet[2]
-            val it = pending.iterator()
-            while(it.hasNext()) {
-                val queued=it.next()
-                if(queued.first===targets.firstOrNull() && queued.second.size>2 && queued.second[2]==command) it.remove()
-            }
-        }
         targets.forEach { target ->
+            if(packet.size>2 && (packet[2]==0x07.toByte() || packet[2]==0x01.toByte())) {
+                val command=packet[2]
+                val it=pending.iterator()
+                while(it.hasNext()) {
+                    val queued=it.next()
+                    if(queued.first===target && queued.second.size>2 && queued.second[2]==command) it.remove()
+                }
+            }
             if(packet.size>=9 && packet[2]==0x07.toByte()) {
                 target.lastSentColor=Color.rgb(packet[3].toInt() and 0xFF,packet[4].toInt() and 0xFF,packet[5].toInt() and 0xFF)
             }
-            // Music pulse is already a controller-level command; RGB channel order does not apply.
+            // Music pulse is a controller-level command; RGB channel order does not apply.
             pending.add(target to (if(packet.size>2 && packet[2]==0x01.toByte()) packet.copyOf() else applyChannelOrder(packet,target.channelOrder).copyOf()))
         }
         handler.post { sendNext() }
