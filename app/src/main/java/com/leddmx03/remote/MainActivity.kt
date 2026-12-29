@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private var selectedMusicMode = 1
     private var voiceSensitivity = 100
     private var musicDiyEnabled = false
+    private var musicSensitivityValue = 220
     private var smoothedBass = 0f
     private var smoothedMid = 0f
     private var smoothedTreble = 0f
@@ -279,6 +280,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
                     val gain=v+50
+                    this@MainActivity.musicSensitivityValue=gain
                     musicSensitivityValue.text="$gain%"
                     if(user) configureMusicService(gain, musicDiyEnabled, diyColors.firstOrNull() ?: Color.WHITE)
                 }
@@ -293,12 +295,12 @@ class MainActivity : Activity() {
             isChecked=musicDiyEnabled
             setOnCheckedChangeListener { _, checked ->
                 musicDiyEnabled=checked
-                configureMusicService(musicSensitivity.progress+50,checked,diyColors.firstOrNull() ?: Color.WHITE)
+                configureMusicService(this@MainActivity.musicSensitivityValue,checked,diyColors.firstOrNull() ?: Color.WHITE)
             }
         }
         audioCard.addView(musicDiySwitch,margin(-1,-2,0,8,0,0))
         audioCard.addView(button("Взять цвет №1 из DIY-палитры",false) {
-            configureMusicService(musicSensitivity.progress+50,musicDiyEnabled,diyColors.firstOrNull() ?: Color.WHITE)
+            configureMusicService(this@MainActivity.musicSensitivityValue,musicDiyEnabled,diyColors.firstOrNull() ?: Color.WHITE)
             say("Цвет светомузыки обновлён из DIY-палитры")
         })
         audioCard.addView(text("DIY-дыхание использует первый цвет палитры DIY и изменяет его яркость по уровню музыки. Обычный Music оставляет штатный музыкальный эффект контроллера.",12,muted))
@@ -376,7 +378,7 @@ class MainActivity : Activity() {
                     .putExtra(AudioCaptureService.EXTRA_RESULT_DATA,data)
                     .putExtra(AudioCaptureService.EXTRA_DEVICE_ADDRESSES,addresses)
                     .putExtra(AudioCaptureService.EXTRA_MUSIC_MODE,selectedMusicMode-1)
-                    .putExtra(AudioCaptureService.EXTRA_SENSITIVITY,220)
+                    .putExtra(AudioCaptureService.EXTRA_SENSITIVITY,musicSensitivityValue)
                     .putExtra(AudioCaptureService.EXTRA_DIY_ENABLED,musicDiyEnabled)
                     .putExtra(AudioCaptureService.EXTRA_DIY_COLOR,diyColors.firstOrNull() ?: Color.WHITE)
                 try {
