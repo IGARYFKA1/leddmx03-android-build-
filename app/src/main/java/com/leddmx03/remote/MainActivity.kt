@@ -295,16 +295,8 @@ class MainActivity : Activity() {
             override fun onReceive(context:Context?,intent:Intent?) {
                 if(intent?.action!=AudioCaptureService.ACTION_LEVEL)return
                 intent.getStringExtra("error")?.let { say(it); return }
-                val bass=intent.getFloatExtra("bass",0f)
-                val mid=intent.getFloatExtra("mid",0f)
-                val treble=intent.getFloatExtra("treble",0f)
-                smoothedBass=smoothedBass*0.55f+bass*0.45f
-                smoothedMid=smoothedMid*0.55f+mid*0.45f
-                smoothedTreble=smoothedTreble*0.55f+treble*0.45f
-                val r=(smoothedBass*255f).toInt().coerceIn(0,255)
-                val g=(smoothedMid*255f).toInt().coerceIn(0,255)
-                val b=(smoothedTreble*255f).toInt().coerceIn(0,255)
-                setRgb(r,g,b,true)
+                val level=intent.getIntExtra("music_level",0).coerceIn(0,100)
+                broadcast(musicLevelPacket(level))
             }
         }
         val filter=IntentFilter(AudioCaptureService.ACTION_LEVEL)
@@ -961,6 +953,14 @@ class MainActivity : Activity() {
         }
     }
 
+    // Original LED LAMP / LEDDMX-03 music pulse: setMusicBrightness().
+    // Opcode 0x01 flag byte 0x01 triggers the controller's music-reactive walk.
+    private fun musicLevelPacket(level:Int):ByteArray {
+        val value=level.coerceIn(0,100)
+        val scaled=value*32/100
+        return byteArrayOf(0x7B,0xFF.toByte(),0x01,scaled.toByte(),value.toByte(),0x01,0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+    }
+
     private fun colorPacket(r:Int,g:Int,b:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x07,r.toByte(),g.toByte(),b.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun applyChannelOrder(packet:ByteArray,order:String):ByteArray {
         if(packet.size<9 || packet[2]!=0x07.toByte()) return packet
@@ -975,15 +975,20 @@ class MainActivity : Activity() {
     private fun broadcast(packet:ByteArray) {
         val targets=remotes.values.filter{it.selected&&it.connected&&it.ch!=null}
         if(targets.isEmpty()){say("Нет выбранных подключённых контроллеров");return}
-        if(packet.size>2 && packet[2]==0x07.toByte()) {
+        if(packet.size>2 && (packet[2]==0x07.toByte() || packet[2]==0x01.toByte())) {
+            val command=packet[2]
             val it = pending.iterator()
-            while(it.hasNext()) { val queued=it.next(); if(queued.second.size>2 && queued.second[2]==0x07.toByte()) it.remove() }
-        }
-        targets.forEach {
-            if(packet.size>=9 && packet[2]==0x07.toByte()) {
-                it.lastSentColor=Color.rgb(packet[3].toInt() and 0xFF,packet[4].toInt() and 0xFF,packet[5].toInt() and 0xFF)
+            while(it.hasNext()) {
+                val queued=it.next()
+                if(queued.first===targets.firstOrNull() && queued.second.size>2 && queued.second[2]==command) it.remove()
             }
-            pending.add(it to applyChannelOrder(packet,it.channelOrder).copyOf())
+        }
+        targets.forEach { target ->
+            if(packet.size>=9 && packet[2]==0x07.toByte()) {
+                target.lastSentColor=Color.rgb(packet[3].toInt() and 0xFF,packet[4].toInt() and 0xFF,packet[5].toInt() and 0xFF)
+            }
+            // Music pulse is already a controller-level command; RGB channel order does not apply.
+            pending.add(target to (if(packet.size>2 && packet[2]==0x01.toByte()) packet.copyOf() else applyChannelOrder(packet,target.channelOrder).copyOf()))
         }
         handler.post { sendNext() }
         say("Команда поставлена в очередь для устройств: ${targets.size}")
