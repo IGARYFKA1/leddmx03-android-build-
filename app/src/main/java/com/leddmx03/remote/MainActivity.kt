@@ -178,7 +178,8 @@ class MainActivity : Activity() {
                 putExtra(AudioCaptureService.EXTRA_DIY_ENABLED, diy)
                 putExtra(AudioCaptureService.EXTRA_DIY_COLOR, color)
             }
-            startService(i)
+            if (AudioCaptureService.isRunning) startService(i)
+            else pendingMusicConfig = Triple(sensitivity.coerceIn(50, 400), diy, color)
         }
 
         @JavascriptInterface
