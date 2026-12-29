@@ -1782,7 +1782,7 @@ async function startMusic() {
   if (opts.source === 'phone') {
     stopShows();
     if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
-    window.AndroidBle.startSystemMusic(+$ ('phoneSens').value, $('phoneDiy').checked, $('color').value);
+    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value);
     nativeMusic = true;
     $('micBtn').className = 'off big';
     $('micBtn').querySelector('use').setAttribute('href', '#i-stop');
