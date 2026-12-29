@@ -59,6 +59,7 @@ class MainActivity : Activity() {
         var ch: BluetoothGattCharacteristic? = null
         var connected = false
         var selected = true
+        var lastSentColor: Int? = null
         var channelOrder: String
             get() = prefs.getString("channel_order_" + device.address, "RGB") ?: "RGB"
             set(value) { prefs.edit().putString("channel_order_" + device.address, value).apply() }
@@ -97,9 +98,9 @@ class MainActivity : Activity() {
         body.addView(sectionTitle("Устройства", "Выбери контроллеры для группового управления"))
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(list)
-        body.addView(button("Отключить все устройства", false) {
-            remotes.values.forEach { it.gatt?.disconnect() }
-            say("Запрошено отключение всех контроллеров")
+        body.addView(button("Освободить все контроллеры", false) {
+            remotes.values.toList().forEach { release(it) }
+            say("Соединения закрываются. После отключения другой телефон сможет подключиться, если контроллер поддерживает последовательных клиентов.")
         }, margin(-1,dp(46),0,8,0,20))
 
         body.addView(sectionTitle("Цвет и яркость", "Настрой RGB и отправь цвет выбранным устройствам"))
@@ -690,7 +691,12 @@ class MainActivity : Activity() {
                 }
             }
             row.addView(orderSpinner,margin(-1,dp(38),0,0,0,0))
-            if(!r.connected) row.addView(button("Подключить",true) { connect(r.device) },margin(-1,dp(38),0,6,0,0))
+            if(r.connected) {
+                row.addView(button("Считать / скопировать цвет",false) { readOrCopyColor(r) },margin(-1,dp(38),0,6,0,0))
+                row.addView(button("Освободить контроллер",false) { release(r) },margin(-1,dp(38),0,4,0,0))
+            } else {
+                row.addView(button("Подключить",true) { connect(r.device) },margin(-1,dp(38),0,6,0,0))
+            }
             list.addView(row,margin(-1,-2,0,0,0,9))
         }
         if(::status.isInitialized) status.text="Устройств: ${remotes.size}     •     На связи: ${remotes.values.count{it.connected}}"
@@ -703,8 +709,16 @@ class MainActivity : Activity() {
             r.gatt?.close()
             r.gatt=d.connectGatt(this,false,object:BluetoothGattCallback() {
                 override fun onConnectionStateChange(g:BluetoothGatt,s:Int,state:Int) {
-                    if(state==BluetoothProfile.STATE_CONNECTED) { r.connected=true; g.discoverServices() }
-                    else { r.connected=false; r.ch=null; runOnUiThread{render()} }
+                    if(state==BluetoothProfile.STATE_CONNECTED) {
+                        r.connected=true
+                        g.discoverServices()
+                    } else {
+                        r.connected=false
+                        r.ch=null
+                        try { g.close() } catch (_:Exception) {}
+                        if(r.gatt===g) r.gatt=null
+                        runOnUiThread { render() }
+                    }
                 }
                 override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
                     r.ch=g.getService(serviceId)?.getCharacteristic(charId)
@@ -712,10 +726,88 @@ class MainActivity : Activity() {
                     runOnUiThread{render()}
                 }
                 override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int) { handler.post { busy=false; sendNext() } }
+                @Suppress("DEPRECATION")
+                override fun onCharacteristicRead(g:BluetoothGatt,c:BluetoothGattCharacteristic,value:ByteArray,s:Int) {
+                    handleColorRead(r,value,s)
+                }
+                @Suppress("DEPRECATION")
+                override fun onCharacteristicRead(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int) {
+                    handleColorRead(r,c.value ?: byteArrayOf(),s)
+                }
             },BluetoothDevice.TRANSPORT_LE)
             render()
         } catch(e:Exception) { say("Подключение: ${e.message}") }
     }
+    private fun release(r:Remote) {
+        val g=r.gatt
+        if(g==null) {
+            r.connected=false
+            r.ch=null
+            render()
+            return
+        }
+        try {
+            if(r.connected) g.disconnect() else {
+                g.close()
+                if(r.gatt===g) r.gatt=null
+                r.ch=null
+                render()
+            }
+        } catch(e:Exception) {
+            try { g.close() } catch (_:Exception) {}
+            r.connected=false
+            r.ch=null
+            r.gatt=null
+            render()
+            say("Ошибка закрытия BLE: ${e.message}")
+        }
+    }
+
+    private fun readOrCopyColor(r:Remote) {
+        val g=r.gatt
+        val ch=r.ch
+        if(g!=null && ch!=null && ch.properties and BluetoothGattCharacteristic.PROPERTY_READ!=0) {
+            try {
+                @Suppress("DEPRECATION")
+                val started=g.readCharacteristic(ch)
+                if(started) {
+                    say("Запрошено чтение цвета с ${r.displayName}")
+                    return
+                }
+            } catch(e:Exception) {
+                say("Не удалось запросить чтение: ${e.message}")
+            }
+        } else {
+            say("FFE1 не объявляет поддержку чтения. Доступен только последний цвет, отправленный этим телефоном.")
+        }
+        val color=r.lastSentColor
+        if(color==null) {
+            say("На этом телефоне ещё нет сохранённого отправленного цвета для ${r.displayName}.")
+            return
+        }
+        setRgb(Color.red(color),Color.green(color),Color.blue(color),false)
+        say("Скопирован последний отправленный цвет для ${r.displayName}; это не подтверждённое чтение с контроллера.")
+    }
+
+    private fun handleColorRead(r:Remote,value:ByteArray,statusCode:Int) {
+        runOnUiThread {
+            if(statusCode!=BluetoothGatt.GATT_SUCCESS) {
+                say("Контроллер не отдал значение цвета (BLE status $statusCode).")
+                return@runOnUiThread
+            }
+            if(value.size>=9 && value[0]==0x7B.toByte() && value[2]==0x07.toByte()) {
+                val physical=mapOf('R' to (value[3].toInt() and 0xFF),'G' to (value[4].toInt() and 0xFF),'B' to (value[5].toInt() and 0xFF))
+                val order=r.channelOrder
+                val logical=IntArray(3) { i -> physical[order[i]] ?: 0 }
+                setRgb(logical[0],logical[1],logical[2],false)
+                r.lastSentColor=Color.rgb(logical[0],logical[1],logical[2])
+                say("Цвет прочитан из FFE1: ${r.displayName}")
+            } else {
+                say("FFE1 доступна для чтения, но вернула неизвестный формат (${value.size} байт). Цвет не изменён.")
+            }
+        }
+    }
+
     private fun colorPacket(r:Int,g:Int,b:Int)=byteArrayOf(0x7B,0xFF.toByte(),0x07,r.toByte(),g.toByte(),b.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
     private fun applyChannelOrder(packet:ByteArray,order:String):ByteArray {
         if(packet.size<9 || packet[2]!=0x07.toByte()) return packet
@@ -734,7 +826,12 @@ class MainActivity : Activity() {
             val it = pending.iterator()
             while(it.hasNext()) { val queued=it.next(); if(queued.second.size>2 && queued.second[2]==0x07.toByte()) it.remove() }
         }
-        targets.forEach{pending.add(it to applyChannelOrder(packet,it.channelOrder).copyOf())}
+        targets.forEach {
+            if(packet.size>=9 && packet[2]==0x07.toByte()) {
+                it.lastSentColor=Color.rgb(packet[3].toInt() and 0xFF,packet[4].toInt() and 0xFF,packet[5].toInt() and 0xFF)
+            }
+            pending.add(it to applyChannelOrder(packet,it.channelOrder).copyOf())
+        }
         handler.post { sendNext() }
         say("Команда поставлена в очередь для устройств: ${targets.size}")
     }
