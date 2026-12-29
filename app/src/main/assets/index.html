@@ -2047,7 +2047,7 @@ function stopStripMic() {
 }
 
 $('micBtn').onclick = () => {
-  if (!music && !stripMic) { startMusic(); return; }
+  if (!music && !stripMic && !nativeMusic) { startMusic(); return; }
   stopShows();
   send('color', CMD.color(...hexToRgb($('color').value)));
   send('bright', CMD.bright(+$('bright').value));
