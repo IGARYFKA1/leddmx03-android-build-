@@ -243,7 +243,7 @@ class MainActivity : Activity() {
             modeGrid.addView(button("♫   $mode",true) {
                 selectedMusicMode=mode
                 if(phoneMusicMode) {
-                    broadcast(musicControlModePacket(mode-1))
+                    setServiceMusicMode(mode-1)
                     if(!audioStarted) startAudioCapture()
                 } else {
                     broadcast(voiceControlModePacket(mode-1))
@@ -308,6 +308,14 @@ class MainActivity : Activity() {
         startActivityForResult(manager.createScreenCaptureIntent(),7001)
     }
 
+    private fun setServiceMusicMode(mode:Int) {
+        if(!audioStarted) return
+        val intent=Intent(this,AudioCaptureService::class.java)
+            .setAction(AudioCaptureService.ACTION_SET_MODE)
+            .putExtra(AudioCaptureService.EXTRA_MUSIC_MODE,mode.coerceIn(0,3))
+        try { startService(intent) } catch(e:Exception) { say("Не удалось сменить режим Music: ${e.message}") }
+    }
+
     private fun stopAudioCapture() {
         try { stopService(Intent(this,AudioCaptureService::class.java)) } catch (_:Exception) {}
         audioStarted=false
@@ -320,9 +328,12 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==7001) {
             if(resultCode==Activity.RESULT_OK && data!=null) {
+                val addresses=remotes.values.filter { it.selected && it.connected }.map { it.device.address }.toTypedArray()
                 val intent=Intent(this,AudioCaptureService::class.java)
                     .putExtra(AudioCaptureService.EXTRA_RESULT_CODE,resultCode)
                     .putExtra(AudioCaptureService.EXTRA_RESULT_DATA,data)
+                    .putExtra(AudioCaptureService.EXTRA_DEVICE_ADDRESSES,addresses)
+                    .putExtra(AudioCaptureService.EXTRA_MUSIC_MODE,selectedMusicMode-1)
                 try {
                     if(Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
                     audioStarted=true
@@ -338,8 +349,8 @@ class MainActivity : Activity() {
             override fun onReceive(context:Context?,intent:Intent?) {
                 if(intent?.action!=AudioCaptureService.ACTION_LEVEL)return
                 intent.getStringExtra("error")?.let { say(it); return }
-                val level=intent.getIntExtra("music_level",0).coerceIn(0,100)
-                broadcast(musicLevelPacket(level))
+                // Music pulses are sent directly by AudioCaptureService over its own BLE links.
+                // Activity receiver is intentionally not part of the output path.
             }
         }
         val filter=IntentFilter(AudioCaptureService.ACTION_LEVEL)
