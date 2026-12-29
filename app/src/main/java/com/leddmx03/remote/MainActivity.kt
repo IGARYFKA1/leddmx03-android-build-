@@ -218,9 +218,9 @@ class MainActivity : Activity() {
         moveToPage(1,7..8)   // color
         moveToPage(2,9..10)  // built-in effects
         moveToPage(3,11..12) // DIY
-        moveToPage(4,13..14) // connection log
+        moveToPage(5,13..14) // connection log
         val audioTitle=sectionTitle("Светомузыка","Реакция на звук, который воспроизводится другими приложениями")
-        pageBodies[5].addView(audioTitle)
+        pageBodies[4].addView(audioTitle)
         val audioCard=card()
         audioCard.addView(text("Источник: системное воспроизведение Android 10+.",13,Color.WHITE,true))
         audioCard.addView(text("Android запросит разрешение на захват звука. Некоторые приложения запрещают его захват; в таком случае режим не получит их аудио.",12,muted))
@@ -228,7 +228,7 @@ class MainActivity : Activity() {
         audioCard.addView(audioState)
         audioCard.addView(button("▶ Запустить светомузыку",true) { startAudioCapture() },margin(-1,dp(48),0,8,0,4))
         audioCard.addView(button("■ Остановить",false) { stopAudioCapture() },margin(-1,dp(44),0,4,0,0))
-        pageBodies[5].addView(audioCard,margin(-1,-2,0,0,0,18))
+        pageBodies[4].addView(audioCard,margin(-1,-2,0,0,0,18))
         val tabNames=arrayOf("Устройства","Цвет","Эффекты","DIY","Звук","Журнал")
         fun showTab(index:Int) {
             pages.forEachIndexed { i,v -> v.visibility=if(i==index) View.VISIBLE else View.GONE }
@@ -730,7 +730,7 @@ class MainActivity : Activity() {
     }
 
     private fun askPermissions() {
-        val p = if (Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val p = if (Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.RECORD_AUDIO) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.RECORD_AUDIO)
         val missing=p.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(missing.isNotEmpty()) requestPermissions(missing.toTypedArray(),10)
     }
@@ -821,7 +821,6 @@ class MainActivity : Activity() {
             }
             row.addView(orderSpinner,margin(-1,dp(38),0,0,0,0))
             if(r.connected) {
-                row.addView(button("Считать / скопировать цвет",false) { readOrCopyColor(r) },margin(-1,dp(38),0,6,0,0))
                 row.addView(button("Освободить контроллер",false) { release(r) },margin(-1,dp(38),0,4,0,0))
             } else {
                 row.addView(button("Подключить",true) { connect(r.device) },margin(-1,dp(38),0,6,0,0))
