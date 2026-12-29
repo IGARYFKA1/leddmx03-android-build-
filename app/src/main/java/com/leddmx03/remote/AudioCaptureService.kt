@@ -277,6 +277,31 @@ class AudioCaptureService : Service() {
             .toInt().coerceIn(0, 100)
     }
 
+    private fun musicModePacket(mode: Int) = byteArrayOf(
+        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(0, 3).toByte(), 0x01,
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
+    )
+
+    private fun sendMusicPulse(level: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
+        lastPulseAt = now
+        val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
+        smoothedLevel = smoothedLevel * 0.58f + boosted * 0.42f
+        val value = smoothedLevel.toInt().coerceIn(0, 100)
+        val packet = if (diyMusicEnabled) {
+            val r = android.graphics.Color.red(diyColor) * value / 100
+            val g = android.graphics.Color.green(diyColor) * value / 100
+            val b = android.graphics.Color.blue(diyColor) * value / 100
+            byteArrayOf(0x7B, 0xFF.toByte(), 0x07, r.toByte(), g.toByte(), b.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
+        } else {
+            val scaled = value * 32 / 100
+            byteArrayOf(0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01, 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
+        }
+        LedBle.writeAll(packet)
+        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName).putExtra("level", value))
+    }
+
     private fun sendStatusError(message: String) {
         sendBroadcast(
             Intent(ACTION_LEVEL)
