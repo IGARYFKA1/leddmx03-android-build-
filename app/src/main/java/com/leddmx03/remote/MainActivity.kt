@@ -1015,7 +1015,7 @@ class MainActivity : Activity() {
         byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(0,3).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
 
     private fun musicControlModePacket(mode:Int):ByteArray =
-        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(1,4).toByte(),0x01,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(0,3).toByte(),0x01,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
 
     private fun voiceSensitivityPacket(value:Int):ByteArray =
         byteArrayOf(0x7B,0xFF.toByte(),0x0C,value.coerceIn(0,100).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
