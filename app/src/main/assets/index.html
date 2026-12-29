@@ -361,9 +361,16 @@
         <div class="seg" id="source">
           <button data-v="mic" class="sel"><svg class="i" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-mic"/></svg> Microphone</button>
           <button data-v="pc">Computer sound</button>
+          <button data-v="phone">Phone audio</button>
           <button data-v="strip">Strip mic</button>
         </div>
         <div class="row"><button id="micBtn" class="primary big"><svg class="i"><use href="#i-play"/></svg><span>Start the show</span></button></div>
+        <div class="card" id="phoneAudioSettings" style="display:none">
+          <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
+          <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="400" value="220"><span class="val" id="phoneSensVal">220%</span></div>
+          <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing</label>
+          <p class="note">Captures audio from other apps when Android and the playing app allow it. Android will ask for audio capture permission.</p>
+        </div>
 
         <div class="stage when-app">
           <div class="preview" id="preview"></div>
@@ -1656,10 +1663,11 @@ const MODE_NOTES = {
 const MODES = Object.keys(MODE_NOTES);
 
 const pickSource = segmented($('source'), (v) => {
-  if (music || stripMic) stopShows();
+  if (music || stripMic || nativeMusic) stopShows();
   opts.source = v; saveOpts();
   document.body.classList.toggle('src-strip', v === 'strip');
-  $('micBtn').querySelector('span').textContent = v === 'strip' ? 'Start the strip microphone' : 'Start the show';
+  $('phoneAudioSettings').style.display = v === 'phone' ? '' : 'none';
+  $('micBtn').querySelector('span').textContent = v === 'strip' ? 'Start the strip microphone' : v === 'phone' ? 'Capture phone playback' : 'Start the show';
 });
 const pickMode = segmented($('modes'), (v) => { opts.mode = v; saveOpts(); $('modeNote').textContent = MODE_NOTES[v]; });
 const pickEvery = segmented($('every'), (v) => { opts.every = +v; saveOpts(); });
@@ -1744,6 +1752,18 @@ addEventListener('keyup', (e) => {
 });
 
 let music = null;
+let nativeMusic = false;
+$('phoneSens').value = store.get('phoneSens', 220);
+$('phoneSensVal').textContent = $('phoneSens').value + '%';
+$('phoneDiy').checked = store.get('phoneDiy', false);
+function configurePhoneMusic() {
+  const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
+  store.set('phoneSens', sens); store.set('phoneDiy', diy);
+  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value);
+}
+$('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
+$('phoneDiy').onchange = configurePhoneMusic;
+$('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
 
 async function getAudio() {
   const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
@@ -1759,6 +1779,18 @@ async function getAudio() {
 
 async function startMusic() {
   if (opts.source === 'strip') { startStripMic(); return; }
+  if (opts.source === 'phone') {
+    stopShows();
+    if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
+    window.AndroidBle.startSystemMusic(+$ ('phoneSens').value, $('phoneDiy').checked, $('color').value);
+    nativeMusic = true;
+    $('micBtn').className = 'off big';
+    $('micBtn').querySelector('use').setAttribute('href', '#i-stop');
+    $('micBtn').querySelector('span').textContent = 'Stop phone playback';
+    $('sceneText').textContent = 'Waiting for Android audio capture permission…';
+    setActivity('Phone playback', () => $('micBtn').click());
+    return;
+  }
   stopShows();
   let stream;
   try { stream = await getAudio(); }
@@ -1943,6 +1975,18 @@ async function startMusic() {
 }
 
 function stopMusic() {
+  if (nativeMusic) {
+    nativeMusic = false;
+    window.AndroidBle?.stopSystemMusic();
+    $('micBtn').className = 'primary big';
+    $('micBtn').querySelector('use').setAttribute('href', '#i-play');
+    $('micBtn').querySelector('span').textContent = 'Capture phone playback';
+    $('sceneText').textContent = 'Not listening';
+    $('preview').style.background = '#000';
+    $('energy').firstElementChild.style.width = '0';
+    setActivity(null);
+    return;
+  }
   if (!music) return;
   music.stream.getTracks().forEach(t => t.stop());
   music.ctx.close();
@@ -2101,6 +2145,22 @@ if (canCapture) {
 }
 
 function stopShows() { stopMusic(); stopScreen(); stopWake(); stopAppFx(); stopStripMic(); }
+
+window.onNativeAudioLevel = (level, error) => {
+  if (error) {
+    nativeMusic = false;
+    $('sceneText').textContent = error;
+    $('micBtn').className = 'primary big';
+    $('micBtn').querySelector('use').setAttribute('href', '#i-play');
+    $('micBtn').querySelector('span').textContent = 'Capture phone playback';
+    setActivity(null);
+    return;
+  }
+  if (!nativeMusic) return;
+  $('sceneText').textContent = 'Phone playback · ' + Math.round(level) + '%';
+  $('energy').firstElementChild.style.width = Math.max(0, Math.min(100, level)) + '%';
+  $('preview').style.background = $('color').value;
+};
 
 // ---------------------------------------------------------------------------
 // Scenes and schedules
