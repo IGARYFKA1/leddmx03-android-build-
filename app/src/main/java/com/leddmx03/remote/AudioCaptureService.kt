@@ -63,13 +63,12 @@ class AudioCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) return START_NOT_STICKY
-        if (running) {
-            if (intent.action == ACTION_SET_MODE) {
-                selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
-                gattByAddress.keys.toList().forEach { sendControllerPacket(it, musicModePacket(selectedMode)) }
-            }
+        if (intent.action == ACTION_SET_MODE) {
+            selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
+            gattByAddress.keys.toList().forEach { sendControllerPacket(it, musicModePacket(selectedMode)) }
             return START_NOT_STICKY
         }
+        if (running) return START_NOT_STICKY
         selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
