@@ -1742,10 +1742,11 @@ const pickSource = segmented($('source'), (v) => {
   $('phoneAudioSettings').style.display = v === 'phone' ? '' : 'none';
   $('micBtn').querySelector('span').textContent = v === 'strip' ? 'Start the strip microphone' : v === 'phone' ? 'Capture phone playback' : 'Start the show';
 });
-const pickMode = segmented($('modes'), (v) => { opts.mode = v; saveOpts(); $('modeNote').textContent = MODE_NOTES[v]; });
+const pickMode = segmented($('modes'), (v) => { opts.mode = v; saveOpts(); $('modeNote').textContent = MODE_NOTES[v]; if (nativeMusic) configurePhoneMusic(); });
 const pickEvery = segmented($('every'), (v) => { opts.every = +v; saveOpts(); });
 function pickPalette(name) {
   opts.palette = name; saveOpts();
+  if (nativeMusic) configurePhoneMusic();
   for (const b of $('palettes').children) b.classList.toggle('sel', b.querySelector('span').textContent === name);
 }
 
@@ -1832,7 +1833,7 @@ $('phoneDiy').checked = store.get('phoneDiy', false);
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
-  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value);
+  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, opts.mode, themeColors(opts.palette).map(rgbToHex).join(','));
 }
 $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
 $('phoneDiy').onchange = configurePhoneMusic;
@@ -1855,7 +1856,7 @@ async function startMusic() {
   if (opts.source === 'phone') {
     stopShows();
     if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
-    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value);
+    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, opts.mode, themeColors(opts.palette).map(rgbToHex).join(','));
     nativeMusic = true;
     $('micBtn').className = 'off big';
     $('micBtn').querySelector('use').setAttribute('href', '#i-stop');
