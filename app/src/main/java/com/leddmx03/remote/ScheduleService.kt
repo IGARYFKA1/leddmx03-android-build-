@@ -106,7 +106,7 @@ class ScheduleService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Schedules", NotificationManager.IMPORTANCE_LOW))
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_fg)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Wall LED")
             .setContentText("Running a schedule")
             .build()
