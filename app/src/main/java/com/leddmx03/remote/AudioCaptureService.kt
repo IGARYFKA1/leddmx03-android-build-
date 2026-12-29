@@ -136,6 +136,7 @@ class AudioCaptureService : Service() {
     }
 
     private fun startCapture() {
+        if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Захват системного аудио доступен начиная с Android 10")
         val mediaProjection = projection
             ?: throw IllegalStateException("Нет активной MediaProjection")
         val audioFormat = AudioFormat.Builder()
@@ -198,6 +199,7 @@ class AudioCaptureService : Service() {
                     break
                 }
             }
+            if (running) stopSelf()
         }, "LEDDMX-original-music-analysis").also { it.start() }
     }
 
