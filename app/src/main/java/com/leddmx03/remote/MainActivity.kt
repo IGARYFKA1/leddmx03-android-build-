@@ -54,6 +54,8 @@ class MainActivity : Activity() {
     private var scanCallback: ScanCallback? = null
     private var audioReceiver: BroadcastReceiver? = null
     private var audioStarted = false
+    private var phoneMusicMode = false
+    private var selectedMusicMode = 1
     private var smoothedBass = 0f
     private var smoothedMid = 0f
     private var smoothedTreble = 0f
@@ -226,10 +228,50 @@ class MainActivity : Activity() {
         val audioCard=card()
         audioCard.addView(text("Источник: весь доступный системный звук Android 10+ — музыка, видео и игры. Выбирать приложение не нужно.",13,Color.WHITE,true))
         audioCard.addView(text("В системном окне выбери «Весь экран», если Android предлагает выбор источника. После разрешения можно свернуть LEDDMX-03: захват продолжится в фоновой службе. Некоторые приложения могут запрещать захват аудио.",12,muted))
-        val audioState=text("Остановлено",13,muted,true)
+        val audioState=text("Voice: встроенный микрофон контроллера",13,muted,true)
         audioCard.addView(audioState)
-        audioCard.addView(button("▶ Запустить светомузыку",true) { startAudioCapture() },margin(-1,dp(48),0,8,0,4))
-        audioCard.addView(button("■ Остановить",false) { stopAudioCapture() },margin(-1,dp(44),0,4,0,0))
+        val modeTabs=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        val voiceTab=button("Voice",true) { selectPhoneMusicMode(false,audioState,modeTabs) }
+        val musicTab=button("Music",false) { selectPhoneMusicMode(true,audioState,modeTabs) }
+        modeTabs.addView(voiceTab,LinearLayout.LayoutParams(0,dp(46),1f).apply { setMargins(0,0,dp(5),0) })
+        modeTabs.addView(musicTab,LinearLayout.LayoutParams(0,dp(46),1f).apply { setMargins(dp(5),0,0,0) })
+        audioCard.addView(modeTabs,margin(-1,-2,0,10,0,8))
+        audioCard.addView(text("Режим реакции",13,Color.WHITE,true))
+        val modeGrid=GridLayout(this).apply { columnCount=2 }
+        for(mode in 1..4) {
+            modeGrid.addView(button("♫   $mode",true) {
+                selectedMusicMode=mode
+                if(phoneMusicMode) {
+                    broadcast(musicControlModePacket(mode))
+                    if(!audioStarted) startAudioCapture()
+                } else {
+                    broadcast(voiceControlModePacket(mode))
+                }
+                say("Выбран режим $mode: ${if(phoneMusicMode) "Music" else "Voice"}")
+            },GridLayout.LayoutParams().apply {
+                width=0; height=dp(58); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)
+                setMargins(dp(4),dp(4),dp(4),dp(4))
+            })
+        }
+        audioCard.addView(modeGrid)
+        audioCard.addView(text("Чувствительность Voice",13,Color.WHITE,true),margin(-1,-2,0,8,0,0))
+        val sensitivityValue=text("100",13,muted)
+        audioCard.addView(sensitivityValue)
+        val sensitivity=SeekBar(this).apply {
+            max=100; progress=100
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean) {
+                    sensitivityValue.text="$v"
+                    if(user && !phoneMusicMode) broadcast(voiceSensitivityPacket(v))
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        }
+        audioCard.addView(sensitivity)
+        audioCard.addView(text("Music захватывает системный звук после разрешения Android. Выбери «Весь экран» в системном окне — после этого можно переключаться между приложениями, не возвращаясь сюда. Android и отдельные приложения могут ограничивать захват.",12,muted))
+        audioCard.addView(button("▶ Запустить Music-захват",true) { selectPhoneMusicMode(true,audioState,modeTabs); startAudioCapture() },margin(-1,dp(48),0,8,0,4))
+        audioCard.addView(button("■ Остановить Music-захват",false) { stopAudioCapture(); audioState.text="Music: остановлено" },margin(-1,dp(44),0,4,0,0))
         pageBodies[4].addView(audioCard,margin(-1,-2,0,0,0,18))
         val tabNames=arrayOf("Устройства","Цвет","Эффекты","DIY","Звук","Журнал")
         fun showTab(index:Int) {
@@ -955,6 +997,32 @@ class MainActivity : Activity() {
 
     // Original LED LAMP / LEDDMX-03 music pulse: setMusicBrightness().
     // Opcode 0x01 flag byte 0x01 triggers the controller's music-reactive walk.
+    private fun voiceControlModePacket(mode:Int):ByteArray =
+        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(1,4).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+
+    private fun musicControlModePacket(mode:Int):ByteArray =
+        byteArrayOf(0x7B,0xFF.toByte(),0x0B,mode.coerceIn(1,4).toByte(),0x01,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+
+    private fun voiceSensitivityPacket(value:Int):ByteArray =
+        byteArrayOf(0x7B,0xFF.toByte(),0x0C,value.coerceIn(0,100).toByte(),0x00,0xFF.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+
+    private fun selectPhoneMusicMode(music:Boolean,state:TextView,tabs:LinearLayout) {
+        phoneMusicMode=music
+        state.text=if(music) "Music: анализ системного аудио телефона" else "Voice: встроенный микрофон контроллера"
+        for(i in 0 until tabs.childCount) {
+            val b=tabs.getChildAt(i) as TextView
+            b.alpha=if((i==1)==music) 1f else 0.55f
+        }
+        if(music) {
+            broadcast(musicControlModePacket(selectedMusicMode))
+            if(!audioStarted) say("Для Music потребуется одно системное разрешение на захват всего экрана.")
+        } else {
+            if(audioStarted) stopAudioCapture()
+            broadcast(voiceControlModePacket(selectedMusicMode))
+            broadcast(voiceSensitivityPacket(100))
+        }
+    }
+
     private fun musicLevelPacket(level:Int):ByteArray {
         val value=level.coerceIn(0,100)
         val scaled=value*32/100
