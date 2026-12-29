@@ -290,7 +290,7 @@ class AudioCaptureService : Service() {
         val beat = level > previousLevel * 1.24f && level > 20f && now - lastBeatAt > 260L
         previousLevel = previousLevel * 0.72f + level * 0.28f
         if (beat) { beatCount++; lastBeatAt = now }
-        val colors = palette.ifEmpty { intArrayOf(android.graphics.Color.WHITE) }
+        val colors = if (palette.isNotEmpty()) palette else intArrayOf(android.graphics.Color.WHITE)
         fun scale(color: Int, amount: Float): IntArray = intArrayOf(
             (android.graphics.Color.red(color) * amount).toInt().coerceIn(0, 255),
             (android.graphics.Color.green(color) * amount).toInt().coerceIn(0, 255),
