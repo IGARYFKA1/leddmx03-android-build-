@@ -71,7 +71,6 @@ class AudioCaptureService : Service() {
             return START_NOT_STICKY
         }
         selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
-        connectControllers(intent.getStringArrayExtra(EXTRA_DEVICE_ADDRESSES) ?: emptyArray())
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -99,6 +98,7 @@ class AudioCaptureService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        connectControllers(intent.getStringArrayExtra(EXTRA_DEVICE_ADDRESSES) ?: emptyArray())
         try {
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             @Suppress("DEPRECATION")
