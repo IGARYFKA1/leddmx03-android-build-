@@ -2693,34 +2693,6 @@ function checkSchedules() {
 // ---------------------------------------------------------------------------
 // Settings: appearance, strip configuration and your data
 
-const storedPixelCount = Number.parseInt(store.get('pixelCount', 200), 10) || 200;
-// Migrate the previous app default (100) to the current 200-LED baseline.
-let pixelCount = Math.max(1, Math.min(1024, storedPixelCount === 100 ? 200 : storedPixelCount));
-if (storedPixelCount === 100) store.set('pixelCount', 200);
-$('pixelCount').value = pixelCount;
-$('pixelCountRange').value = pixelCount;
-let pixelConfigTimer = null;
-function updateEffectCenter(value) {
-  const count = Number.parseInt(value, 10);
-  if (!Number.isInteger(count) || count < 1 || count > 1024) return false;
-  pixelCount = count;
-  $('pixelCount').value = count;
-  $('pixelCountRange').value = count;
-  store.set('pixelCount', count);
-  $('pixelConfigStatus').textContent = 'Applying effect center offset: ' + count + '…';
-  clearTimeout(pixelConfigTimer);
-  pixelConfigTimer = setTimeout(() => {
-    send('config', CMD.configPixels(pixelCount, 3));
-    $('pixelConfigStatus').textContent = 'Applied effect center offset: ' + pixelCount + '.';
-  }, 100);
-  return true;
-}
-$('pixelCountRange').oninput = () => updateEffectCenter($('pixelCountRange').value);
-$('pixelCount').oninput = () => updateEffectCenter($('pixelCount').value);
-$('pixelCount').onchange = () => {
-  if (!updateEffectCenter($('pixelCount').value)) $('pixelCount').value = pixelCount;
-};
-
 const applyAppearance = (v) => {
   if (v === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = v;
