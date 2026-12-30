@@ -390,15 +390,6 @@
     <!-- MUSIC -->
     <section class="view" id="v-music">
       <div class="card offline-dim">
-        <span class="label">Effect center offset</span>
-        <div class="slider" style="grid-template-columns:1fr 88px">
-          <input type="range" id="pixelCountRange" min="1" max="1024" step="1" value="200" aria-label="Effect center offset">
-          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="200" aria-label="Effect center offset value">
-        </div>
-        <p class="note">Adjusts the controller's configured LED count, which shifts the effect center in built-in modes 2 and 4. Modes 1 and 3 start from the beginning of the strip. The value is applied automatically as you move the slider or edit the number.</p>
-        <p class="note" id="pixelConfigStatus">The saved value is sent automatically when a controller connects.</p>
-      </div>
-      <div class="card offline-dim">
         <div class="seg" id="source">
           <button data-v="mic" class="sel"><svg class="i" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-mic"/></svg> Microphone</button>
           <button data-v="pc">Computer sound</button>
@@ -409,8 +400,19 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
-          <label class="check"><input type="checkbox" id="phoneOriginal"> Use original controller Music mode (4 built-in modes)</label>
-          <div class="row" id="originalMusicOptions" style="display:none"><span class="note">Controller mode</span><select id="originalMusicMode"><option value="0">Music 1</option><option value="1">Music 2</option><option value="2">Music 3</option><option value="3">Music 4</option></select></div>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Use the controller's 4 voice effects with phone audio</label>
+          <div id="originalMusicOptions" style="display:none;gap:12px">
+            <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><option value="1">Voice effect 1</option><option value="2">Voice effect 2</option><option value="3">Voice effect 3</option><option value="4">Voice effect 4</option></select></div>
+            <div class="card" style="padding:12px;gap:8px">
+              <span class="label">Effect center offset</span>
+              <div class="slider" style="grid-template-columns:1fr 88px">
+                <input type="range" id="pixelCountRange" min="1" max="325" step="1" value="200" aria-label="Effect center offset">
+                <input type="number" id="pixelCount" min="1" max="325" step="1" value="200" aria-label="Effect center offset value">
+              </div>
+              <p class="note">Saved separately for each controller voice effect. The controller's center adjustment stops being useful above 325 on this strip.</p>
+              <p class="note" id="pixelConfigStatus">The selected effect's offset is applied automatically.</p>
+            </div>
+          </div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
           <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
           <p class="note">Captures audio from other apps when Android and the playing app allow it. Android will ask for audio capture permission.</p>
@@ -2074,19 +2076,72 @@ if (savedPhoneSensitivity === 500) store.set('phoneSens', 100);
 $('phoneSensVal').textContent = $('phoneSens').value + '%';
 $('phoneDiy').checked = store.get('phoneDiy', false);
 $('phoneOriginal').checked = store.get('phoneOriginal', false);
-$('originalMusicMode').value = String(store.get('originalMusicMode', 0));
-$('originalMusicOptions').style.display = $('phoneOriginal').checked ? '' : 'none';
+// Previous builds stored controller modes as zero-based indexes (0..3).
+if (!store.get('originalMusicModeProtocolV1', false)) {
+  const oldMode = Number.parseInt(store.get('originalMusicMode', 0), 10);
+  store.set('originalMusicMode', Math.max(1, Math.min(4, oldMode + 1)));
+  store.set('originalMusicModeProtocolV1', true);
+}
+$('originalMusicMode').value = String(Math.max(1, Math.min(4, Number.parseInt(store.get('originalMusicMode', 1), 10) || 1)));
+$('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
+const legacyPixelCount = Math.max(1, Math.min(325, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
+let pixelCount = legacyPixelCount;
+function selectedControllerMusicMode() { return Math.max(1, Math.min(4, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
+function syncEffectCenterForMode(apply = true) {
+  const mode = selectedControllerMusicMode();
+  const saved = Number.parseInt(store.get('musicModeOffset' + mode, legacyPixelCount), 10) || legacyPixelCount;
+  pixelCount = Math.max(1, Math.min(325, saved));
+  $('pixelCount').value = pixelCount;
+  $('pixelCountRange').value = pixelCount;
+  if (apply) {
+    $('pixelConfigStatus').textContent = 'Applying offset for voice effect ' + mode + ': ' + pixelCount + '…';
+    clearTimeout(pixelConfigTimer);
+    pixelConfigTimer = setTimeout(() => {
+      send('config', CMD.configPixels(pixelCount, 3));
+      $('pixelConfigStatus').textContent = 'Applied offset for voice effect ' + mode + ': ' + pixelCount + '.';
+    }, 100);
+  }
+}
+let pixelConfigTimer = null;
+function updateEffectCenter(value) {
+  const count = Number.parseInt(value, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 325) return false;
+  pixelCount = count;
+  $('pixelCount').value = count;
+  $('pixelCountRange').value = count;
+  store.set('musicModeOffset' + selectedControllerMusicMode(), count);
+  $('pixelConfigStatus').textContent = 'Applying effect center offset: ' + count + '…';
+  clearTimeout(pixelConfigTimer);
+  pixelConfigTimer = setTimeout(() => {
+    send('config', CMD.configPixels(pixelCount, 3));
+    $('pixelConfigStatus').textContent = 'Applied effect center offset: ' + pixelCount + '.';
+  }, 100);
+  return true;
+}
+$('pixelCountRange').oninput = () => updateEffectCenter($('pixelCountRange').value);
+$('pixelCount').oninput = () => updateEffectCenter($('pixelCount').value);
+$('pixelCount').onchange = () => {
+  if (!updateEffectCenter($('pixelCount').value)) $('pixelCount').value = pixelCount;
+};
+syncEffectCenterForMode(false);
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
-  const original = $('phoneOriginal').checked, controllerMode = +$('originalMusicMode').value;
+  const original = $('phoneOriginal').checked, controllerMode = selectedControllerMusicMode();
   store.set('phoneOriginal', original); store.set('originalMusicMode', controllerMode);
   if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, original ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), controllerMode);
 }
 $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
 $('phoneDiy').onchange = configurePhoneMusic;
-$('phoneOriginal').onchange = () => { $('originalMusicOptions').style.display = $('phoneOriginal').checked ? '' : 'none'; configurePhoneMusic(); };
-$('originalMusicMode').onchange = configurePhoneMusic;
+$('phoneOriginal').onchange = () => {
+  $('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
+  if ($('phoneOriginal').checked) syncEffectCenterForMode();
+  configurePhoneMusic();
+};
+$('originalMusicMode').onchange = () => {
+  syncEffectCenterForMode();
+  configurePhoneMusic();
+};
 $('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
 
 async function getAudio() {
