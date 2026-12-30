@@ -531,6 +531,16 @@
     <section class="view" id="v-settings">
       <div><h2>Settings</h2></div>
       <div class="card">
+        <span class="label">LED strip configuration</span>
+        <div class="row">
+          <label for="pixelCount">LED count</label>
+          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="100" style="width:110px">
+          <button id="applyPixelCount" class="primary">Apply</button>
+        </div>
+        <p class="note">The original LED LAMP app sends this setting to the DMX-03 controller. Set the actual number of LEDs on the strip. Current value: 100.</p>
+        <p class="note" id="pixelConfigStatus">The saved count is sent automatically when a controller connects.</p>
+      </div>
+      <div class="card">
         <span class="label">Appearance</span>
         <div class="seg" id="appearance"><button data-v="auto" class="sel">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
       </div>
@@ -1038,6 +1048,8 @@ const CMD = {
   patternColor: (pos, size, [r, g, b]) => frame(0x7b, pos, 0x0e, 0xfd, r, g, b, size, 0xbf),
   patternMode:  (mode) => frame(0x7b, 0xff, 0x13, mode, 0xff, 0xff, 0xff, 0xff, 0xbf),
   direction:    (reverse) => frame(0x7b, 0xff, 0x0d, reverse ? 1 : 0, 0xff, 0xff, 0xff, 0xff, 0xbf),
+  // Original LED LAMP ChipSelectActivity: configure chip type 4, pixel count (big-endian), GRB sort.
+  configPixels: (count, sort = 3) => frame(0x7b, 0xff, 0x05, 0x04, (count >> 8) & 0xff, count & 0xff, sort, 0xff, 0xbf),
 };
 // Custom pattern modes in the controller's order; mode 4 ("AC") switches the pattern off.
 const PATTERN_MODES = ['GD', 'FD', 'FW', 'FS', 'AC', 'PU', 'FL', 'HO'];
@@ -1322,6 +1334,7 @@ async function connectGatt(s) {
       const svc = await server.getPrimaryService(SERVICE);
       s.ch = await svc.getCharacteristic(CHAR);
       s.name = s.device.name || s.name;
+      if (!demo) sendTo(s, 'config', CMD.configPixels(pixelCount, 3));
       s.state = 'Connected';
       renderStrips();
       pump(s);
@@ -2621,7 +2634,23 @@ function checkSchedules() {
 }
 
 // ---------------------------------------------------------------------------
-// Settings: appearance and your data
+// Settings: appearance, strip configuration and your data
+
+let pixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('pixelCount', 100), 10) || 100));
+$('pixelCount').value = pixelCount;
+$('applyPixelCount').onclick = () => {
+  const count = Number.parseInt($('pixelCount').value, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 1024) {
+    toast('Enter a value from 1 to 1024.');
+    $('pixelCount').value = pixelCount;
+    return;
+  }
+  pixelCount = count;
+  store.set('pixelCount', pixelCount);
+  send('config', CMD.configPixels(pixelCount, 3));
+  $('pixelConfigStatus').textContent = 'Sent configuration: ' + pixelCount + ' LEDs, GRB order.';
+  toast('LED count sent to connected controller(s)');
+};
 
 const applyAppearance = (v) => {
   if (v === 'auto') document.documentElement.removeAttribute('data-theme');
