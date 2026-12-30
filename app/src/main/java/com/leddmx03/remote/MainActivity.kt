@@ -107,7 +107,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Сначала подключите контроллер", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 4))
+        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 6))
         if (!has(Manifest.permission.RECORD_AUDIO)) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_CAPTURE_AUDIO)
             return
@@ -181,7 +181,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String, controllerMode: Int) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 4))
+            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 6))
             if (AudioCaptureService.isRunning) {
                 val i = Intent(this@MainActivity, AudioCaptureService::class.java).apply {
                     action = AudioCaptureService.ACTION_CONFIG
