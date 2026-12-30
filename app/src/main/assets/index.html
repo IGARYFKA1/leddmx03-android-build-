@@ -206,6 +206,11 @@
   .picker-dialog { width: min(440px, calc(100vw - 24px)); }
   .picker-wheel { display: block; width: min(78vw, 330px); height: min(78vw, 330px); margin: 4px auto; touch-action: none; }
   .picker-preview { height: 44px; border-radius: 12px; border: 1px solid var(--border); }
+  .picker-palette { display: grid; gap: 8px; max-height: 150px; overflow-y: auto; }
+  .picker-palette h4 { margin: 4px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .picker-palette .swatches { display: flex; flex-wrap: wrap; gap: 7px; }
+  .picker-palette button { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border); }
+  .favorite-actions { display: grid; gap: 10px; }
   .colorlist .c button { position: absolute; top: -1px; right: -1px; width: 18px; height: 18px; padding: 0; border-radius: 0 0 0 8px;
                          font-size: 11px; line-height: 1; border: none; background: rgba(0, 0, 0, .55); color: #fff; }
   .colorlist .add { width: 40px; height: 40px; padding: 0; border-style: dashed; font-size: 20px; color: var(--muted); }
@@ -568,9 +573,12 @@
     <h3>Choose color</h3>
     <canvas id="themeColorWheel" class="picker-wheel" width="330" height="330"></canvas>
     <div class="picker-preview" id="themeColorPreview"></div>
+    <div class="picker-palette" id="pickerPalette"></div>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Apply color</button></div>
   </form>
 </dialog>
+
+<dialog id="colorFavoriteDlg"><form method="dialog" class="favorite-actions"><h3>Saved color</h3><button value="edit" class="primary">Edit</button><button value="delete" class="ghost" style="color:var(--off)">Delete</button><button value="cancel" formnovalidate>Cancel</button></form></dialog>
 
 <dialog id="themeDlg">
   <form method="dialog">
@@ -1447,15 +1455,43 @@ wheelCanvas.addEventListener('pointermove', e => { if (wheelPointer) pickWheelCo
 wheelCanvas.addEventListener('pointerup', () => { wheelPointer = false; });
 wheelCanvas.addEventListener('pointercancel', () => { wheelPointer = false; });
 const savedColorFavorites = store.get('colorFavorites', []);
+function editSavedColor(item) {
+  chooseThemeColor(item.color, value=>{
+    item.color=value;
+    store.set('colorFavorites',savedColorFavorites);
+    renderColorFavorites();
+  });
+}
+function showSavedColorActions(item) {
+  const dlg=$('colorFavoriteDlg');
+  dlg.onclose=()=>{
+    if(dlg.returnValue==='delete') {
+      const i=savedColorFavorites.indexOf(item);
+      if(i>=0)savedColorFavorites.splice(i,1);
+      store.set('colorFavorites',savedColorFavorites);
+      renderColorFavorites();
+    } else if(dlg.returnValue==='edit') editSavedColor(item);
+  };
+  dlg.showModal();
+}
 function renderColorFavorites() {
-  $('colorFavs').replaceChildren(...savedColorFavorites.map((item, index) => {
+  $('colorFavs').replaceChildren(...savedColorFavorites.map(item => {
     const b = document.createElement('button');
-    b.className = 'pill';
+    b.type='button'; b.className = 'pill';
     b.innerHTML = '<span class="sw"></span><span></span>';
     b.querySelector('.sw').style.background = item.color;
     b.querySelector('span:last-child').textContent = item.color.toUpperCase() + ' · ' + item.brightness + '%';
-    b.onclick = () => { setColor(item.color); setBright(item.brightness); };
-    b.oncontextmenu = e => { e.preventDefault(); savedColorFavorites.splice(index, 1); store.set('colorFavorites', savedColorFavorites); renderColorFavorites(); };
+    b.onclick = () => { if(b.dataset.longpress==='1'){b.dataset.longpress='0';return;} setColor(item.color); setBright(item.brightness); };
+    let holdTimer=0, held=false;
+    b.addEventListener('pointerdown',()=>{
+      held=false;
+      holdTimer=setTimeout(()=>{held=true;b.dataset.longpress='1';showSavedColorActions(item);},520);
+    });
+    const cancelHold=()=>clearTimeout(holdTimer);
+    b.addEventListener('pointerup',cancelHold);
+    b.addEventListener('pointerleave',cancelHold);
+    b.addEventListener('pointercancel',cancelHold);
+    b.oncontextmenu=e=>{e.preventDefault();showSavedColorActions(item);};
     return b;
   }));
 }
@@ -1582,9 +1618,28 @@ themePickerCanvas.addEventListener('pointerdown',e=>{themePickerPointer=true;the
 themePickerCanvas.addEventListener('pointermove',e=>{if(themePickerPointer)setThemePickerPoint(e);});
 themePickerCanvas.addEventListener('pointerup',()=>themePickerPointer=false);
 themePickerCanvas.addEventListener('pointercancel',()=>themePickerPointer=false);
+function renderPickerPalette() {
+  const root=$('pickerPalette');
+  const section=(label, colors, saved=false)=>{
+    const heading=document.createElement('h4'); heading.textContent=label; root.append(heading);
+    const row=document.createElement('div'); row.className='swatches';
+    colors.forEach((entry)=>{
+      const color=saved?entry.color:entry;
+      const b=document.createElement('button'); b.type='button'; b.title=color.toUpperCase();
+      b.style.background=color;
+      b.onclick=()=>{themePickerValue=color;drawThemePicker();if(themeColorPreview)send('color',CMD.color(...hexToRgb(color)));};
+      row.append(b);
+    });
+    root.append(row);
+  };
+  root.replaceChildren();
+  section('Standard colors',SWATCHES);
+  section('Saved colors',savedColorFavorites,true);
+}
 function chooseThemeColor(initial, onPick) {
   const previous=initial;
   themePickerValue=initial; themeColorPreview=true; drawThemePicker();
+  renderPickerPalette();
   send('color', CMD.color(...hexToRgb(initial)));
   const dlg=$('colorPickerDlg');
   dlg.onclose=()=>{
