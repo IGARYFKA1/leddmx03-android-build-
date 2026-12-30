@@ -60,7 +60,7 @@ class AudioCaptureService : Service() {
     private var lastBeatAt = 0L
     private var beatCount = 0
     @Volatile private var lastPulseAt = 0L
-    @Volatile private var sensitivity = 220
+    @Volatile private var sensitivity = 300
     @Volatile private var diyMusicEnabled = false
     @Volatile private var diyColor = android.graphics.Color.WHITE
     @Volatile private var smoothedLevel = 0f
@@ -71,13 +71,16 @@ class AudioCaptureService : Service() {
         if (intent == null) return START_NOT_STICKY
         if (intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         if (intent.action == ACTION_CONFIG) {
+            val oldMode = selectedMode
+            val oldControllerMode = controllerMusicMode
             sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 400)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
             controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(0, 3)
             palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
-            if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
+            if (selectedMode == "original" && (oldMode != selectedMode || oldControllerMode != controllerMusicMode))
+                LedBle.writeAll(musicModePacket(controllerMusicMode))
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
