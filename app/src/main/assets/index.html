@@ -400,16 +400,16 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
-          <label class="check"><input type="checkbox" id="phoneOriginal"> Use the controller's 4 full-strip voice effects with phone audio</label>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 6 full-strip effects</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
-            <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><option value="1">Voice effect 1</option><option value="2">Voice effect 2</option><option value="3">Voice effect 3</option><option value="4">Voice effect 4</option></select></div>
+            <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Phone Audio (existing)"><option value="1">Phone effect 1</option><option value="2">Phone effect 2</option></optgroup><optgroup label="Strip Mic adapted to phone audio"><option value="3">Strip Mic effect 1 · Bass hit</option><option value="4">Strip Mic effect 2 · Mid pulse</option><option value="5">Strip Mic effect 3 · Treble flash</option><option value="6">Strip Mic effect 4 · Full spectrum</option></optgroup></select></div>
             <div class="card" style="padding:12px;gap:8px">
               <span class="label">Effect center offset</span>
               <div class="slider" style="grid-template-columns:1fr 88px">
                 <input type="range" id="pixelCountRange" min="1" max="325" step="1" value="200" aria-label="Effect center offset">
                 <input type="number" id="pixelCount" min="1" max="325" step="1" value="200" aria-label="Effect center offset value">
               </div>
-              <p class="note">Saved separately for each controller voice effect. The controller's center adjustment stops being useful above 325 on this strip.</p>
+              <p class="note">Saved separately for each selected effect. The controller's center adjustment stops being useful above 325 on this strip.</p>
               <p class="note" id="pixelConfigStatus">The selected effect's offset is applied automatically.</p>
             </div>
           </div>
@@ -2007,7 +2007,7 @@ function showOpts() {
   pickPalette(opts.palette);
 }
 
-$('micEq').replaceChildren(...Array.from({ length: 10 }, (_, i) => new Option('Strip effect ' + (i + 1), i + 1)));
+$('micEq').replaceChildren(...Array.from({ length: 4 }, (_, i) => new Option('Strip effect ' + (i + 1), i + 1)));
 $('micEq').onchange = () => {
   opts.micEq = +$('micEq').value; saveOpts();
   if (stripMic) send('mic', CMD.mic(opts.micEq));
@@ -2084,14 +2084,14 @@ $('phoneOriginal').checked = store.get('phoneOriginal', true);
 // Previous builds stored controller modes as zero-based indexes (0..3).
 if (!store.get('originalMusicModeProtocolV1', false)) {
   const oldMode = Number.parseInt(store.get('originalMusicMode', 0), 10);
-  store.set('originalMusicMode', Math.max(1, Math.min(4, oldMode + 1)));
+  store.set('originalMusicMode', Math.max(1, Math.min(6, oldMode + 1)));
   store.set('originalMusicModeProtocolV1', true);
 }
-$('originalMusicMode').value = String(Math.max(1, Math.min(4, Number.parseInt(store.get('originalMusicMode', 1), 10) || 1)));
+$('originalMusicMode').value = String(Math.max(1, Math.min(6, Number.parseInt(store.get('originalMusicMode', 1), 10) || 1)));
 $('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
 const legacyPixelCount = Math.max(1, Math.min(325, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
 let pixelCount = legacyPixelCount;
-function selectedControllerMusicMode() { return Math.max(1, Math.min(4, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
+function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
 function syncEffectCenterForMode(apply = true) {
   const mode = selectedControllerMusicMode();
   const saved = Number.parseInt(store.get('musicModeOffset' + mode, legacyPixelCount), 10) || legacyPixelCount;
