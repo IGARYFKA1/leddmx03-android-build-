@@ -1583,10 +1583,15 @@ themePickerCanvas.addEventListener('pointermove',e=>{if(themePickerPointer)setTh
 themePickerCanvas.addEventListener('pointerup',()=>themePickerPointer=false);
 themePickerCanvas.addEventListener('pointercancel',()=>themePickerPointer=false);
 function chooseThemeColor(initial, onPick) {
+  const previous=initial;
   themePickerValue=initial; themeColorPreview=true; drawThemePicker();
   send('color', CMD.color(...hexToRgb(initial)));
   const dlg=$('colorPickerDlg');
-  dlg.onclose=()=>{themeColorPreview=false;if(dlg.returnValue==='ok')onPick(themePickerValue);};
+  dlg.onclose=()=>{
+    themeColorPreview=false;
+    if(dlg.returnValue==='ok') onPick(themePickerValue);
+    else send('color', CMD.color(...hexToRgb(previous)));
+  };
   dlg.showModal();
 }
 
