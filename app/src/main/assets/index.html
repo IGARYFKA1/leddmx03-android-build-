@@ -162,7 +162,7 @@
 
   /* Color view */
   .hero { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
-  .orb { width: 112px; height: 112px; border-radius: 50%; position: relative; background: #fff; cursor: pointer;
+  .orb { width: 220px; height: 220px; border-radius: 50%; position: relative; background: #fff; cursor: pointer;
          box-shadow: 0 0 0 6px var(--surface-2), 0 10px 40px -6px var(--glow, #fff); transition: box-shadow .2s, background .2s; }
   .orb input { display: none; }
   .orb canvas { display: block; width: 100%; height: 100%; border-radius: 50%; touch-action: none; }
@@ -201,8 +201,11 @@
   .fx button { display: grid; gap: 8px; padding: 10px; text-align: left; font-weight: 600; font-size: 14px; }
   .fx .strip-prev { height: 22px; border-radius: 8px; }
   .colorlist { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .colorlist .c { position: relative; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; }
-  .colorlist .c input { position: absolute; inset: -6px; width: 52px; height: 52px; border: none; padding: 0; cursor: pointer; }
+  .colorlist .c { position: relative; width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; cursor: pointer; }
+  .colorlist .c .pick { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; opacity: 0; }
+  .picker-dialog { width: min(440px, calc(100vw - 24px)); }
+  .picker-wheel { display: block; width: min(78vw, 330px); height: min(78vw, 330px); margin: 4px auto; touch-action: none; }
+  .picker-preview { height: 44px; border-radius: 12px; border: 1px solid var(--border); }
   .colorlist .c button { position: absolute; top: -1px; right: -1px; width: 18px; height: 18px; padding: 0; border-radius: 0 0 0 8px;
                          font-size: 11px; line-height: 1; border: none; background: rgba(0, 0, 0, .55); color: #fff; }
   .colorlist .add { width: 40px; height: 40px; padding: 0; border-style: dashed; font-size: 20px; color: var(--muted); }
@@ -239,6 +242,7 @@
   .toast.show { opacity: 1; transform: translateX(-50%); }
   @media (min-width: 900px) { .toast { bottom: 28px; } }
   @media (max-width: 420px) {
+    .orb { width: min(76vw, 260px); height: min(76vw, 260px); }
     .slider { grid-template-columns: 92px 1fr 46px; }
     .hero { grid-template-columns: 1fr; justify-items: center; text-align: center; }
     .stage { grid-template-columns: 80px 1fr; }
@@ -554,6 +558,15 @@
     <h3 id="nameTitle">Save</h3>
     <input type="text" id="nameInput" maxlength="24" required>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="colorPickerDlg" class="picker-dialog">
+  <form method="dialog">
+    <h3>Choose color</h3>
+    <canvas id="themeColorWheel" class="picker-wheel" width="330" height="330"></canvas>
+    <div class="picker-preview" id="themeColorPreview"></div>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Apply color</button></div>
   </form>
 </dialog>
 
@@ -1527,31 +1540,76 @@ $('effFav').onclick = () => {
   toast(`Effect ${i} added to favorites`);
 };
 
-/** An editable list of colors: swatches with ✕, and + to add one. */
+let themeColorPreview = false;
+let themePickerCommit = null;
+let themePickerValue = '#ffffff';
+const themePickerCanvas = $('themeColorWheel');
+const themePickerCtx = themePickerCanvas.getContext('2d');
+const themePickerPixels = themePickerCtx.createImageData(330, 330);
+for (let y = 0; y < 330; y++) for (let x = 0; x < 330; x++) {
+  const dx = x - 164.5, dy = y - 164.5, d = Math.hypot(dx, dy), i = (y * 330 + x) * 4;
+  if (d <= 160) {
+    const rgb = hsv((Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1, d / 160, 1);
+    themePickerPixels.data[i] = rgb[0]; themePickerPixels.data[i + 1] = rgb[1]; themePickerPixels.data[i + 2] = rgb[2]; themePickerPixels.data[i + 3] = 255;
+  }
+}
+function drawThemePicker() {
+  themePickerCtx.putImageData(themePickerPixels, 0, 0);
+  const [r,g,b] = hexToRgb(themePickerValue), max = Math.max(r,g,b)/255, min = Math.min(r,g,b)/255, delta=max-min;
+  let hue=0;
+  if(delta) {
+    if(max===r/255) hue=((g-b)/255/delta)%6;
+    else if(max===g/255) hue=(b-r)/255/delta+2;
+    else hue=(r-g)/255/delta+4;
+    hue=(hue/6+1)%1;
+  }
+  const sat=max?delta/max:0, a=hue*Math.PI*2, rad=sat*160, x=164.5+Math.cos(a)*rad, y=164.5+Math.sin(a)*rad;
+  themePickerCtx.beginPath(); themePickerCtx.arc(x,y,9,0,Math.PI*2); themePickerCtx.lineWidth=4; themePickerCtx.strokeStyle='#fff'; themePickerCtx.stroke();
+  themePickerCtx.beginPath(); themePickerCtx.arc(x,y,12,0,Math.PI*2); themePickerCtx.lineWidth=1; themePickerCtx.strokeStyle='#111'; themePickerCtx.stroke();
+  $('themeColorPreview').style.background = themePickerValue;
+}
+function setThemePickerPoint(e) {
+  const rect=themePickerCanvas.getBoundingClientRect();
+  const dx=(e.clientX-rect.left)*330/rect.width-164.5, dy=(e.clientY-rect.top)*330/rect.height-164.5;
+  const rad=Math.min(160,Math.hypot(dx,dy)), hue=(Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
+  themePickerValue=rgbToHex(hsv(hue,rad/160,1)); drawThemePicker();
+  if(themeColorPreview) send('color', CMD.color(...hexToRgb(themePickerValue)));
+}
+let themePickerPointer=false;
+themePickerCanvas.addEventListener('pointerdown',e=>{themePickerPointer=true;themePickerCanvas.setPointerCapture(e.pointerId);setThemePickerPoint(e);});
+themePickerCanvas.addEventListener('pointermove',e=>{if(themePickerPointer)setThemePickerPoint(e);});
+themePickerCanvas.addEventListener('pointerup',()=>themePickerPointer=false);
+themePickerCanvas.addEventListener('pointercancel',()=>themePickerPointer=false);
+function chooseThemeColor(initial, onPick) {
+  themePickerValue=initial; themeColorPreview=true; drawThemePicker();
+  const dlg=$('colorPickerDlg');
+  dlg.onclose=()=>{themeColorPreview=false;if(dlg.returnValue==='ok')onPick(themePickerValue);};
+  dlg.showModal();
+}
+
+/** Editable swatches use the same large HSV wheel as the main color screen. */
 function colorList(el, colors, max, onChange) {
   const render = () => {
     el.replaceChildren(...colors.map((c, i) => {
-      const box = document.createElement('span');
-      box.className = 'c';
-      box.style.background = c;
-      const input = document.createElement('input');
-      input.type = 'color'; input.value = c;
-      input.oninput = () => { colors[i] = input.value; box.style.background = input.value; onChange?.(colors); };
-      const x = document.createElement('button');
-      x.type = 'button'; x.textContent = '✕'; x.title = 'Remove';
-      x.onclick = () => { if (colors.length > 1) { colors.splice(i, 1); render(); onChange?.(colors); } };
-      box.append(input, x);
-      return box;
+      const box=document.createElement('span'); box.className='c'; box.style.background=c;
+      const pick=document.createElement('button'); pick.type='button'; pick.className='pick'; pick.title='Choose color';
+      pick.onclick=()=>chooseThemeColor(colors[i], value=>{
+        colors[i]=value; box.style.background=value;
+        if(themeColorPreview) send('color',CMD.color(...hexToRgb(value)));
+        onChange?.(colors);
+      });
+      const x=document.createElement('button'); x.type='button'; x.textContent='✕'; x.title='Remove';
+      x.onclick=()=>{if(colors.length>1){colors.splice(i,1);render();onChange?.(colors);}};
+      box.append(pick,x); return box;
     }));
-    if (colors.length < max) {
-      const add = document.createElement('button');
-      add.type = 'button'; add.className = 'add'; add.textContent = '+'; add.title = 'Add a color';
-      add.onclick = () => { colors.push(rgbToHex(hsv(Math.random(), 1, 1))); render(); onChange?.(colors); };
+    if(colors.length<max){
+      const add=document.createElement('button');add.type='button';add.className='add';add.textContent='+';add.title='Add a color';
+      add.onclick=()=>{colors.push(rgbToHex(hsv(Math.random(),1,1)));render();onChange?.(colors);};
       el.append(add);
     }
   };
   render();
-  return { get: () => colors, set: (c) => { colors = c; render(); } };
+  return {get:()=>colors,set:c=>{colors=c;render();}};
 }
 
 const pattern = store.get('pattern', { colors: ['#ff0000', '#00ff00', '#0000ff'], mode: 0, reverse: 0 });
@@ -1585,25 +1643,37 @@ const themeNames = () => [...Object.keys(BUILTIN_THEMES), ...userThemes.map(t =>
 const themeColors = (name) => (BUILTIN_THEMES[name] || userThemes.find(t => t.name === name)?.colors || [$('color').value]).map(hexToRgb);
 
 function editTheme(theme) {
-  const dlg = $('themeDlg');
-  const colors = theme ? [...theme.colors] : ['#ff0080', '#00c0ff', '#ffd000'];
-  $('themeTitle').textContent = theme ? 'Edit color theme' : 'New color theme';
-  $('themeName').value = theme?.name || '';
-  $('themeDelete').style.display = theme ? '' : 'none';
-  colorList($('themeColors'), colors, 8);
-  dlg.onclose = () => {
-    if (dlg.returnValue === 'delete') {
-      userThemes = userThemes.filter(t => t !== theme);
-    } else if (dlg.returnValue === 'ok') {
-      let name = $('themeName').value.trim().slice(0, 20);
-      if (BUILTIN_THEMES[name] || name === 'Mine') name += ' 2';
-      const next = { name, colors };
-      userThemes = theme ? userThemes.map(t => t === theme ? next : t) : [...userThemes.filter(t => t.name !== name), next];
-      if (opts.palette === theme?.name) opts.palette = name;
-    } else return;
-    store.set('themes', userThemes);
-    if (!themeNames().includes(opts.palette)) opts.palette = 'Neon';
+  const dlg=$('themeDlg');
+  const colors=theme?[...theme.colors]:['#ff0080','#00c0ff','#ffd000'];
+  const resume={native:nativeMusic, music:!!music, strip:stripMic, screen:!!screen, appFx:appFx?.key, effect:currentEffect};
+  stopShows();
+  if(resume.native) stopMusic();
+  currentEffect=0;
+  $('themeTitle').textContent=theme?'Edit color theme':'New color theme';
+  $('themeName').value=theme?.name||'';
+  $('themeDelete').style.display=theme?'':'none';
+  colorList($('themeColors'),colors,8);
+  const restore=()=>{
+    if(resume.effect) setEffect(resume.effect);
+    else if(resume.native||resume.music) startMusic();
+    else if(resume.strip) startStripMic();
+    else if(resume.screen) startScreen();
+    else if(resume.appFx) startAppFx(resume.appFx);
+  };
+  dlg.onclose=()=>{
+    themeColorPreview=false;
+    if(dlg.returnValue==='delete') userThemes=userThemes.filter(t=>t!==theme);
+    else if(dlg.returnValue==='ok') {
+      let name=$('themeName').value.trim().slice(0,20);
+      if(BUILTIN_THEMES[name]||name==='Mine') name+=' 2';
+      const next={name,colors};
+      userThemes=theme?userThemes.map(t=>t===theme?next:t):[...userThemes.filter(t=>t.name!==name),next];
+      if(opts.palette===theme?.name)opts.palette=name;
+    } else { restore(); return; }
+    store.set('themes',userThemes);
+    if(!themeNames().includes(opts.palette))opts.palette='Neon';
     renderThemes();
+    restore();
   };
   dlg.showModal();
 }
