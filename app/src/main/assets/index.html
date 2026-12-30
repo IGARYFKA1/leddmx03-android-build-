@@ -400,7 +400,7 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
-          <label class="check"><input type="checkbox" id="phoneOriginal"> Use the controller's 4 voice effects with phone audio</label>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Use the controller's 4 full-strip voice effects with phone audio</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
             <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><option value="1">Voice effect 1</option><option value="2">Voice effect 2</option><option value="3">Voice effect 3</option><option value="4">Voice effect 4</option></select></div>
             <div class="card" style="padding:12px;gap:8px">
@@ -2075,7 +2075,12 @@ $('phoneSens').value = savedPhoneSensitivity === 500 ? 100 : savedPhoneSensitivi
 if (savedPhoneSensitivity === 500) store.set('phoneSens', 100);
 $('phoneSensVal').textContent = $('phoneSens').value + '%';
 $('phoneDiy').checked = store.get('phoneDiy', false);
-$('phoneOriginal').checked = store.get('phoneOriginal', false);
+// Default to the controller's full-strip music effects unless the user chose DIY colors.
+if (!store.get('phoneControllerEffectsDefaultV1', false)) {
+  if (!$('phoneDiy').checked) store.set('phoneOriginal', true);
+  store.set('phoneControllerEffectsDefaultV1', true);
+}
+$('phoneOriginal').checked = store.get('phoneOriginal', true);
 // Previous builds stored controller modes as zero-based indexes (0..3).
 if (!store.get('originalMusicModeProtocolV1', false)) {
   const oldMode = Number.parseInt(store.get('originalMusicMode', 0), 10);
