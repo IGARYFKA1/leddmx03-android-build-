@@ -400,11 +400,11 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
-          <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 6 full-strip effects</label>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 4 controller Strip Mic effects</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
-            <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Phone Audio (existing)"><option value="1">Phone effect 1</option><option value="2">Phone effect 2</option></optgroup><optgroup label="Strip Mic adapted to phone audio"><option value="3">Strip Mic effect 1 · Bass hit</option><option value="4">Strip Mic effect 2 · Mid pulse</option><option value="5">Strip Mic effect 3 · Treble flash</option><option value="6">Strip Mic effect 4 · Full spectrum</option></optgroup></select></div>
+            <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Controller microphone effects · driven by phone audio"><option value="1">Strip effect 1</option><option value="2">Strip effect 2</option><option value="3">Strip effect 3</option><option value="4">Strip effect 4</option></optgroup></select></div>
             <div class="slider"><span>Effect center offset</span><input type="range" id="musicEffectCenterRange" min="1" max="1024" value="200"><input type="number" id="musicEffectCenterNumber" min="1" max="1024" step="1" value="200" style="width:76px"></div>
-            <p class="note">Saved separately for each of the six Phone Audio effects. The current controller protocol applies this through its pixel-count configuration; it is not a verified independent spatial-center command and can override the Active LED zone while this effect is selected.</p>
+            <p class="note">Saved separately for each of the four Strip Mic effects. The current controller protocol applies this through its pixel-count configuration; it is not a verified independent spatial-center command and can override the Active LED zone while this effect is selected.</p>
           </div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
           <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
@@ -2160,7 +2160,7 @@ $('colorOrder').onchange = () => {
   colorOrder = Math.max(1, Math.min(6, Number.parseInt($('colorOrder').value, 10) || 3));
   applyStripConfiguration();
 };
-function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
+function selectedControllerMusicMode() { return Math.max(1, Math.min(4, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
 let effectCenterApplyTimer = null;
 let musicCenterMin = Math.max(1, Math.min(1024, Number.parseInt(store.get('musicCenterMin', 1), 10) || 1));
 let musicCenterMax = Math.max(musicCenterMin, Math.min(1024, Number.parseInt(store.get('musicCenterMax', 1024), 10) || 1024));
@@ -2189,7 +2189,7 @@ function applyEffectCenter(value, persist = true) {
   clearTimeout(effectCenterApplyTimer);
   effectCenterApplyTimer = setTimeout(() => {
     send('config', CMD.configPixels(count, colorOrder));
-    $('pixelConfigStatus').textContent = 'Phone Audio effect ' + mode + ': controller pixel setting ' + count + ' applied.';
+    $('pixelConfigStatus').textContent = 'Strip effect ' + mode + ': controller pixel setting ' + count + ' applied.';
   }, 100);
   return true;
 }
@@ -2204,7 +2204,7 @@ function saveEffectCenterBounds() {
   musicCenterMin = min; musicCenterMax = max;
   store.set('musicCenterMin', min); store.set('musicCenterMax', max);
   updateEffectCenterBounds();
-  for (let mode = 1; mode <= 6; mode++) {
+  for (let mode = 1; mode <= 4; mode++) {
     const key = 'musicModeOffset' + mode;
     const value = Number.parseInt(store.get(key, activePixelCount), 10) || activePixelCount;
     store.set(key, Math.max(min, Math.min(max, value)));
