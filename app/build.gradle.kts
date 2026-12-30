@@ -11,8 +11,8 @@ android {
         applicationId = "com.leddmx03.remote"
         minSdk = 23
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.5.3"
+        versionCode = 10
+        versionName = "1.5.4"
     }
 
     signingConfigs {
