@@ -403,15 +403,6 @@
           <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 6 full-strip effects</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
             <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Phone Audio (existing)"><option value="1">Phone effect 1</option><option value="2">Phone effect 2</option></optgroup><optgroup label="Strip Mic adapted to phone audio"><option value="3">Strip Mic effect 1 · Bass hit</option><option value="4">Strip Mic effect 2 · Mid pulse</option><option value="5">Strip Mic effect 3 · Treble flash</option><option value="6">Strip Mic effect 4 · Full spectrum</option></optgroup></select></div>
-            <div class="card" style="padding:12px;gap:8px">
-              <span class="label">Effect center offset</span>
-              <div class="slider" style="grid-template-columns:1fr 88px">
-                <input type="range" id="pixelCountRange" min="1" max="325" step="1" value="200" aria-label="Effect center offset">
-                <input type="number" id="pixelCount" min="1" max="325" step="1" value="200" aria-label="Effect center offset value">
-              </div>
-              <p class="note">Saved separately for each selected effect. The controller's center adjustment stops being useful above 325 on this strip.</p>
-              <p class="note" id="pixelConfigStatus">The selected effect's offset is applied automatically.</p>
-            </div>
           </div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
           <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
@@ -544,6 +535,26 @@
       <div class="card">
         <span class="label">Appearance</span>
         <div class="seg" id="appearance"><button data-v="auto" class="sel">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+      </div>
+      <div class="card">
+        <span class="label">LED strip configuration</span>
+        <div class="slider" style="grid-template-columns:1fr 88px">
+          <label for="physicalPixelCount">Physical strip length</label>
+          <input type="number" id="physicalPixelCount" min="1" max="1024" step="1" value="200">
+        </div>
+        <div class="slider" style="grid-template-columns:1fr 88px">
+          <label for="activePixelCountRange">Active LED zone</label>
+          <input type="number" id="activePixelCount" min="1" max="200" step="1" value="200">
+          <input type="range" id="activePixelCountRange" min="1" max="200" step="1" value="200">
+        </div>
+        <label class="row" style="justify-content:space-between"><span>Color channel order</span>
+          <select id="colorOrder" style="max-width:140px">
+            <option value="1">RGB</option><option value="2">RBG</option><option value="3" selected>GRB</option>
+            <option value="4">GBR</option><option value="5">BRG</option><option value="6">BGR</option>
+          </select>
+        </label>
+        <p class="note">Active LED zone limits the controller's configured pixel count. For a 200-LED strip, set physical length to 200 and reduce the active zone to illuminate only the first part. Color order is saved on this device.</p>
+        <p class="note" id="pixelConfigStatus">Configuration is applied when a strip connects and whenever these settings change.</p>
       </div>
       <div class="card">
         <span class="label">Your color themes</span>
@@ -1335,7 +1346,7 @@ async function connectGatt(s) {
       const svc = await server.getPrimaryService(SERVICE);
       s.ch = await svc.getCharacteristic(CHAR);
       s.name = s.device.name || s.name;
-      if (!demo) sendTo(s, 'config', CMD.configPixels(pixelCount, 3));
+      if (!demo) sendTo(s, 'config', CMD.configPixels(activePixelCount, colorOrder));
       s.state = 'Connected';
       renderStrips();
       pump(s);
@@ -2089,46 +2100,53 @@ if (!store.get('originalMusicModeProtocolV1', false)) {
 }
 $('originalMusicMode').value = String(Math.max(1, Math.min(6, Number.parseInt(store.get('originalMusicMode', 1), 10) || 1)));
 $('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
-const legacyPixelCount = Math.max(1, Math.min(325, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
-let pixelCount = legacyPixelCount;
-function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
-function syncEffectCenterForMode(apply = true) {
-  const mode = selectedControllerMusicMode();
-  const saved = Number.parseInt(store.get('musicModeOffset' + mode, legacyPixelCount), 10) || legacyPixelCount;
-  pixelCount = Math.max(1, Math.min(325, saved));
-  $('pixelCount').value = pixelCount;
-  $('pixelCountRange').value = pixelCount;
-  if (apply) {
-    $('pixelConfigStatus').textContent = 'Applying offset for voice effect ' + mode + ': ' + pixelCount + '…';
-    clearTimeout(pixelConfigTimer);
-    pixelConfigTimer = setTimeout(() => {
-      send('config', CMD.configPixels(pixelCount, 3));
-      $('pixelConfigStatus').textContent = 'Applied offset for voice effect ' + mode + ': ' + pixelCount + '.';
-    }, 100);
-  }
+// Pixel count is a controller configuration, not an effect-center offset.
+const legacyPixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
+let physicalPixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('physicalPixelCount', 200), 10) || 200));
+let activePixelCount = Math.max(1, Math.min(physicalPixelCount, Number.parseInt(store.get('activePixelCount', legacyPixelCount), 10) || legacyPixelCount));
+let colorOrder = Math.max(1, Math.min(6, Number.parseInt(store.get('colorOrder', 3), 10) || 3));
+$('physicalPixelCount').value = physicalPixelCount;
+$('activePixelCount').value = activePixelCount;
+$('activePixelCount').max = physicalPixelCount;
+$('activePixelCountRange').max = physicalPixelCount;
+$('activePixelCountRange').value = activePixelCount;
+$('colorOrder').value = String(colorOrder);
+function applyStripConfiguration() {
+  activePixelCount = Math.max(1, Math.min(physicalPixelCount, activePixelCount));
+  $('activePixelCount').value = activePixelCount;
+  $('activePixelCountRange').value = activePixelCount;
+  $('activePixelCount').max = physicalPixelCount;
+  $('activePixelCountRange').max = physicalPixelCount;
+  store.set('physicalPixelCount', physicalPixelCount);
+  store.set('activePixelCount', activePixelCount);
+  store.set('colorOrder', colorOrder);
+  $('pixelConfigStatus').textContent = 'Applying: ' + activePixelCount + ' active LEDs of ' + physicalPixelCount + ' · ' + ['RGB','RBG','GRB','GBR','BRG','BGR'][colorOrder - 1] + '…';
+  send('config', CMD.configPixels(activePixelCount, colorOrder));
+  $('pixelConfigStatus').textContent = 'Applied: ' + activePixelCount + ' active LEDs · ' + ['RGB','RBG','GRB','GBR','BRG','BGR'][colorOrder - 1] + '.';
 }
-let pixelConfigTimer = null;
-function updateEffectCenter(value) {
+function setActivePixelCount(value) {
   const count = Number.parseInt(value, 10);
-  if (!Number.isInteger(count) || count < 1 || count > 325) return false;
-  pixelCount = count;
-  $('pixelCount').value = count;
-  $('pixelCountRange').value = count;
-  store.set('musicModeOffset' + selectedControllerMusicMode(), count);
-  $('pixelConfigStatus').textContent = 'Applying effect center offset: ' + count + '…';
-  clearTimeout(pixelConfigTimer);
-  pixelConfigTimer = setTimeout(() => {
-    send('config', CMD.configPixels(pixelCount, 3));
-    $('pixelConfigStatus').textContent = 'Applied effect center offset: ' + pixelCount + '.';
-  }, 100);
+  if (!Number.isInteger(count) || count < 1 || count > physicalPixelCount) return false;
+  activePixelCount = count;
+  applyStripConfiguration();
   return true;
 }
-$('pixelCountRange').oninput = () => updateEffectCenter($('pixelCountRange').value);
-$('pixelCount').oninput = () => updateEffectCenter($('pixelCount').value);
-$('pixelCount').onchange = () => {
-  if (!updateEffectCenter($('pixelCount').value)) $('pixelCount').value = pixelCount;
+$('physicalPixelCount').onchange = () => {
+  const count = Number.parseInt($('physicalPixelCount').value, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 1024) { $('physicalPixelCount').value = physicalPixelCount; return; }
+  physicalPixelCount = count;
+  if (activePixelCount > physicalPixelCount) activePixelCount = physicalPixelCount;
+  applyStripConfiguration();
 };
-syncEffectCenterForMode(false);
+$('activePixelCount').onchange = () => {
+  if (!setActivePixelCount($('activePixelCount').value)) $('activePixelCount').value = activePixelCount;
+};
+$('activePixelCountRange').oninput = () => setActivePixelCount($('activePixelCountRange').value);
+$('colorOrder').onchange = () => {
+  colorOrder = Math.max(1, Math.min(6, Number.parseInt($('colorOrder').value, 10) || 3));
+  applyStripConfiguration();
+};
+function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
@@ -2140,11 +2158,9 @@ $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent =
 $('phoneDiy').onchange = configurePhoneMusic;
 $('phoneOriginal').onchange = () => {
   $('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
-  if ($('phoneOriginal').checked) syncEffectCenterForMode();
   configurePhoneMusic();
 };
 $('originalMusicMode').onchange = () => {
-  syncEffectCenterForMode();
   configurePhoneMusic();
 };
 $('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
