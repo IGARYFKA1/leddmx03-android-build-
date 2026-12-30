@@ -403,6 +403,8 @@
           <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 6 full-strip effects</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
             <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Phone Audio (existing)"><option value="1">Phone effect 1</option><option value="2">Phone effect 2</option></optgroup><optgroup label="Strip Mic adapted to phone audio"><option value="3">Strip Mic effect 1 · Bass hit</option><option value="4">Strip Mic effect 2 · Mid pulse</option><option value="5">Strip Mic effect 3 · Treble flash</option><option value="6">Strip Mic effect 4 · Full spectrum</option></optgroup></select></div>
+            <div class="slider"><span>Effect center offset</span><input type="range" id="musicEffectCenterRange" min="1" max="1024" value="200"><span class="val" id="musicEffectCenterValue">200</span></div>
+            <p class="note">Saved separately for each of the six Phone Audio effects. The current controller protocol applies this through its pixel-count configuration; it is not a verified independent spatial-center command and can override the Active LED zone while this effect is selected.</p>
           </div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
           <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
@@ -2147,6 +2149,33 @@ $('colorOrder').onchange = () => {
   applyStripConfiguration();
 };
 function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
+
+function selectedControllerMusicMode() { return Math.max(1, Math.min(6, Number.parseInt($('originalMusicMode').value, 10) || 1)); }
+let effectCenterApplyTimer = null;
+function syncEffectCenterForMode(apply = true) {
+  const mode = selectedControllerMusicMode();
+  const saved = Number.parseInt(store.get('musicModeOffset' + mode, activePixelCount), 10) || activePixelCount;
+  const count = Math.max(1, Math.min(1024, saved));
+  $('musicEffectCenterRange').value = count;
+  $('musicEffectCenterValue').textContent = String(count);
+  if (apply) applyEffectCenter(count, false);
+}
+function applyEffectCenter(value, persist = true) {
+  const count = Number.parseInt(value, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 1024) return false;
+  const mode = selectedControllerMusicMode();
+  $('musicEffectCenterRange').value = count;
+  $('musicEffectCenterValue').textContent = String(count);
+  if (persist) store.set('musicModeOffset' + mode, count);
+  clearTimeout(effectCenterApplyTimer);
+  effectCenterApplyTimer = setTimeout(() => {
+    send('config', CMD.configPixels(count, colorOrder));
+    $('pixelConfigStatus').textContent = 'Phone Audio effect ' + mode + ': controller pixel setting ' + count + ' applied.';
+  }, 100);
+  return true;
+}
+$('musicEffectCenterRange').oninput = () => applyEffectCenter($('musicEffectCenterRange').value, true);
+syncEffectCenterForMode(false);
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
@@ -2161,6 +2190,7 @@ $('phoneOriginal').onchange = () => {
   configurePhoneMusic();
 };
 $('originalMusicMode').onchange = () => {
+  syncEffectCenterForMode(true);
   configurePhoneMusic();
 };
 $('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
