@@ -22,7 +22,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var pendingMic: PermissionRequest? = null
     private var askedNotifications = false
-    private data class PhoneMusicConfig(val sensitivity: Int, val diy: Boolean, val color: Int, val mode: String, val palette: IntArray)
+    private data class PhoneMusicConfig(val sensitivity: Int, val diy: Boolean, val color: Int, val mode: String, val palette: IntArray, val controllerMode: Int)
     private var pendingMusicConfig: PhoneMusicConfig? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +85,7 @@ class MainActivity : Activity() {
                     putExtra(AudioCaptureService.EXTRA_DIY_COLOR, config.color)
                     putExtra(AudioCaptureService.EXTRA_SHOW_MODE, config.mode)
                     putExtra(AudioCaptureService.EXTRA_PALETTE, config.palette)
+                    putExtra(AudioCaptureService.EXTRA_CONTROLLER_MODE, config.controllerMode)
                 }
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
             } else web.evaluateJavascript("window.onNativeAudioLevel && window.onNativeAudioLevel(0, 'Захват аудио отменён')", null)
@@ -101,12 +102,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun beginSystemMusic(sensitivity: Int, diy: Boolean, color: Int, mode: String, paletteCsv: String) {
+    private fun beginSystemMusic(sensitivity: Int, diy: Boolean, color: Int, mode: String, paletteCsv: String, controllerMode: Int) {
         if (LedBle.readyAddresses.isEmpty()) {
             Toast.makeText(this, "Сначала подключите контроллер", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv))
+        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(0, 3))
         if (!has(Manifest.permission.RECORD_AUDIO)) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_CAPTURE_AUDIO)
             return
@@ -172,15 +173,15 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun startSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String) {
+        fun startSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String, controllerMode: Int) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            runOnUiThread { beginSystemMusic(sensitivity, diy, color, mode, paletteCsv) }
+            runOnUiThread { beginSystemMusic(sensitivity, diy, color, mode, paletteCsv, controllerMode) }
         }
 
         @JavascriptInterface
-        fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String) {
+        fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String, controllerMode: Int) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv))
+            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 400), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(0, 3))
             if (AudioCaptureService.isRunning) {
                 val i = Intent(this@MainActivity, AudioCaptureService::class.java).apply {
                     action = AudioCaptureService.ACTION_CONFIG
@@ -189,6 +190,7 @@ class MainActivity : Activity() {
                     putExtra(AudioCaptureService.EXTRA_DIY_COLOR, config.color)
                     putExtra(AudioCaptureService.EXTRA_SHOW_MODE, config.mode)
                     putExtra(AudioCaptureService.EXTRA_PALETTE, config.palette)
+                    putExtra(AudioCaptureService.EXTRA_CONTROLLER_MODE, config.controllerMode)
                 }
                 startService(i)
             } else pendingMusicConfig = config
