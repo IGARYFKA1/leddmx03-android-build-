@@ -390,6 +390,16 @@
     <!-- MUSIC -->
     <section class="view" id="v-music">
       <div class="card offline-dim">
+        <span class="label">LED strip configuration</span>
+        <div class="row">
+          <label for="pixelCount">Physical LED count</label>
+          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="200" style="width:110px">
+          <button id="applyPixelCount" class="primary">Apply</button>
+        </div>
+        <p class="note">Set the actual total number of LEDs. This value configures the controller and can affect the built-in effect's center; it does not expand the effect area by itself.</p>
+        <p class="note" id="pixelConfigStatus">The saved count is sent automatically when a controller connects.</p>
+      </div>
+      <div class="card offline-dim">
         <div class="seg" id="source">
           <button data-v="mic" class="sel"><svg class="i" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-mic"/></svg> Microphone</button>
           <button data-v="pc">Computer sound</button>
@@ -530,17 +540,6 @@
     <!-- SETTINGS -->
     <section class="view" id="v-settings">
       <div><h2>Settings</h2></div>
-      <div class="card">
-        <span class="label">LED strip configuration</span>
-        <div class="row">
-          <label for="pixelCount">Actual LED count</label>
-          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="200" style="width:110px">
-        </div>
-        <div class="slider"><span>Effect center</span><input type="range" id="effectCenterShift" min="-100" max="100" step="1" value="0"><span class="val" id="effectCenterShiftVal">0</span></div>
-        <div class="row"><button id="applyPixelCount" class="primary">Apply settings</button></div>
-        <p class="note">Actual LED count is the physical number of LEDs. Effect center is an experimental correction: it adjusts the virtual count sent to the controller by twice the selected offset. It is not a proven direct pixel-position command.</p>
-        <p class="note" id="pixelConfigStatus">The saved count and center correction are sent automatically when a controller connects.</p>
-      </div>
       <div class="card">
         <span class="label">Appearance</span>
         <div class="seg" id="appearance"><button data-v="auto" class="sel">Auto</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
@@ -1335,7 +1334,7 @@ async function connectGatt(s) {
       const svc = await server.getPrimaryService(SERVICE);
       s.ch = await svc.getCharacteristic(CHAR);
       s.name = s.device.name || s.name;
-      if (!demo) sendTo(s, 'config', CMD.configPixels(configuredPixelCount(), 3));
+      if (!demo) sendTo(s, 'config', CMD.configPixels(pixelCount, 3));
       s.state = 'Connected';
       renderStrips();
       pump(s);
@@ -2638,35 +2637,22 @@ function checkSchedules() {
 // Settings: appearance, strip configuration and your data
 
 const storedPixelCount = Number.parseInt(store.get('pixelCount', 200), 10) || 200;
-// v1.5.1 defaulted to 100; migrate that untouched default to the new 200-LED baseline.
+// Migrate the previous app default (100) to the current 200-LED baseline.
 let pixelCount = Math.max(1, Math.min(1024, storedPixelCount === 100 ? 200 : storedPixelCount));
 if (storedPixelCount === 100) store.set('pixelCount', 200);
-let effectCenterShift = Math.max(-100, Math.min(100, Number.parseInt(store.get('effectCenterShift', 0), 10) || 0));
 $('pixelCount').value = pixelCount;
-$('effectCenterShift').value = effectCenterShift;
-$('effectCenterShiftVal').textContent = effectCenterShift > 0 ? '+' + effectCenterShift : String(effectCenterShift);
-$('effectCenterShift').oninput = () => {
-  const v = Number.parseInt($('effectCenterShift').value, 10) || 0;
-  $('effectCenterShiftVal').textContent = v > 0 ? '+' + v : String(v);
-};
-function configuredPixelCount() {
-  return Math.max(1, Math.min(1024, pixelCount + effectCenterShift * 2));
-}
 $('applyPixelCount').onclick = () => {
   const count = Number.parseInt($('pixelCount').value, 10);
   if (!Number.isInteger(count) || count < 1 || count > 1024) {
-    toast('Enter an actual LED count from 1 to 1024.');
+    toast('Enter an LED count from 1 to 1024.');
     $('pixelCount').value = pixelCount;
     return;
   }
   pixelCount = count;
-  effectCenterShift = Number.parseInt($('effectCenterShift').value, 10) || 0;
   store.set('pixelCount', pixelCount);
-  store.set('effectCenterShift', effectCenterShift);
-  const configured = configuredPixelCount();
-  send('config', CMD.configPixels(configured, 3));
-  $('pixelConfigStatus').textContent = 'Sent ' + configured + ' virtual LEDs (physical count ' + pixelCount + ', center correction ' + effectCenterShift + ').';
-  toast('Strip configuration sent to connected controller(s)');
+  send('config', CMD.configPixels(pixelCount, 3));
+  $('pixelConfigStatus').textContent = 'Sent configuration: ' + pixelCount + ' physical LEDs, GRB order.';
+  toast('LED count sent to connected controller(s)');
 };
 
 const applyAppearance = (v) => {
