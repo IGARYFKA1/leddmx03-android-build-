@@ -54,7 +54,7 @@ class AudioCaptureService : Service() {
     private var worker: Thread? = null
     
     @Volatile private var selectedMode = "show"
-    @Volatile private var controllerMusicMode = 0
+    @Volatile private var controllerMusicMode = 1
     @Volatile private var palette = intArrayOf(0xFFFF00A0.toInt(), 0xFF00E5FF.toInt(), 0xFF8000FF.toInt(), 0xFFFF2BD6.toInt(), 0xFF00FF9C.toInt())
     private var previousLevel = 0f
     private var lastBeatAt = 0L
@@ -77,7 +77,7 @@ class AudioCaptureService : Service() {
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
-            controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(0, 3)
+            controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(1, 4)
             palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
             if (selectedMode == "original" && (oldMode != selectedMode || oldControllerMode != controllerMusicMode))
                 LedBle.writeAll(musicModePacket(controllerMusicMode))
@@ -85,7 +85,7 @@ class AudioCaptureService : Service() {
         }
         if (running) return START_NOT_STICKY
         selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
-        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 0).coerceIn(0, 3)
+        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 1).coerceIn(1, 4)
         palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
         if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
         createNotificationChannel()
@@ -350,7 +350,7 @@ class AudioCaptureService : Service() {
     }
 
     private fun musicModePacket(mode: Int) = byteArrayOf(
-        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(0, 3).toByte(), 0x01,
+        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(1, 4).toByte(), 0x01,
         0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
     )
 
