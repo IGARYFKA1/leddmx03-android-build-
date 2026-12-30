@@ -73,7 +73,7 @@ class AudioCaptureService : Service() {
         if (intent.action == ACTION_CONFIG) {
             val oldMode = selectedMode
             val oldControllerMode = controllerMusicMode
-            sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 400)
+            sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 1000)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
