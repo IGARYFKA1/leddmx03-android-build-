@@ -87,7 +87,7 @@ class AudioCaptureService : Service() {
         selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
         controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 1).coerceIn(1, 4)
         palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
-        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerModePacketId(controllerMusicMode)))
+        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
