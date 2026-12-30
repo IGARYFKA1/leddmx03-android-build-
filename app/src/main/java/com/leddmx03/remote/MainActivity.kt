@@ -107,7 +107,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Сначала подключите контроллер", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 6))
+        pendingMusicConfig = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 4))
         if (!has(Manifest.permission.RECORD_AUDIO)) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_CAPTURE_AUDIO)
             return
