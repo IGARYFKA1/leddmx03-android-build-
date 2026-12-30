@@ -4,13 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothGatt
-import android.bluetooth.BluetoothGattCallback
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -36,7 +29,6 @@ import kotlin.math.pow
 class AudioCaptureService : Service() {
     companion object {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
-        const val ACTION_SET_MODE = "com.leddmx03.remote.SET_MUSIC_MODE"
         const val ACTION_CONFIG = "com.leddmx03.remote.CONFIG_MUSIC"
         const val EXTRA_SENSITIVITY = "music_sensitivity"
         const val EXTRA_DIY_ENABLED = "music_diy_enabled"
@@ -44,25 +36,31 @@ class AudioCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_DEVICE_ADDRESSES = "device_addresses"
-        const val EXTRA_MUSIC_MODE = "music_mode"
-        private val SERVICE_UUID = java.util.UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb")
-        private val CHARACTERISTIC_UUID = java.util.UUID.fromString("0000ffe1-0000-1000-8000-00805f9b34fb")
+        const val EXTRA_SHOW_MODE = "show_mode"
+        const val EXTRA_PALETTE = "show_palette"
+        const val EXTRA_CONTROLLER_MODE = "controller_music_mode"
+        const val ACTION_STOP = "com.leddmx03.remote.STOP_PHONE_MUSIC"
         private const val CHANNEL = "audio_capture"
         private const val NOTIFICATION_ID = 41
         private const val SAMPLE_RATE = 44100
         private const val FRAME_SAMPLES = 2048
         private const val OUTPUT_INTERVAL_MS = 100L
+        @Volatile var isRunning = false
     }
 
     @Volatile private var running = false
     private var record: AudioRecord? = null
     private var projection: MediaProjection? = null
     private var worker: Thread? = null
-    private val gattByAddress = java.util.concurrent.ConcurrentHashMap<String, BluetoothGatt>()
-    private val characteristicByAddress = java.util.concurrent.ConcurrentHashMap<String, BluetoothGattCharacteristic>()
-    @Volatile private var selectedMode = 0
+    
+    @Volatile private var selectedMode = "show"
+    @Volatile private var controllerMusicMode = 0
+    @Volatile private var palette = intArrayOf(0xFFFF00A0.toInt(), 0xFF00E5FF.toInt(), 0xFF8000FF.toInt(), 0xFFFF2BD6.toInt(), 0xFF00FF9C.toInt())
+    private var previousLevel = 0f
+    private var lastBeatAt = 0L
+    private var beatCount = 0
     @Volatile private var lastPulseAt = 0L
-    @Volatile private var sensitivity = 220
+    @Volatile private var sensitivity = 300
     @Volatile private var diyMusicEnabled = false
     @Volatile private var diyColor = android.graphics.Color.WHITE
     @Volatile private var smoothedLevel = 0f
@@ -71,19 +69,25 @@ class AudioCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) return START_NOT_STICKY
-        if (intent.action == ACTION_SET_MODE) {
-            selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, selectedMode).coerceIn(0, 3)
-            gattByAddress.keys.toList().forEach { sendControllerPacket(it, musicModePacket(selectedMode)) }
-            return START_NOT_STICKY
-        }
+        if (intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         if (intent.action == ACTION_CONFIG) {
+            val oldMode = selectedMode
+            val oldControllerMode = controllerMusicMode
             sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 400)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
+            selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
+            controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(0, 3)
+            palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
+            if (selectedMode == "original" && (oldMode != selectedMode || oldControllerMode != controllerMusicMode))
+                LedBle.writeAll(musicModePacket(controllerMusicMode))
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
-        selectedMode = intent.getIntExtra(EXTRA_MUSIC_MODE, 0).coerceIn(0, 3)
+        selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
+        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 0).coerceIn(0, 3)
+        palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
+        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -118,7 +122,7 @@ class AudioCaptureService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        connectControllers(intent.getStringArrayExtra(EXTRA_DEVICE_ADDRESSES) ?: emptyArray())
+        if (LedBle.readyAddresses.isEmpty()) throw IllegalStateException("Нет активного BLE-подключения к контроллеру")
         try {
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             @Suppress("DEPRECATION")
@@ -143,6 +147,7 @@ class AudioCaptureService : Service() {
     }
 
     private fun startCapture() {
+        if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Захват системного аудио доступен начиная с Android 10")
         val mediaProjection = projection
             ?: throw IllegalStateException("Нет активной MediaProjection")
         val audioFormat = AudioFormat.Builder()
@@ -184,6 +189,7 @@ class AudioCaptureService : Service() {
         }
 
         running = true
+        isRunning = true
         worker = Thread({
             val samples = ShortArray(FRAME_SAMPLES)
             var lastOutputAt = 0L
@@ -192,8 +198,8 @@ class AudioCaptureService : Service() {
                 if (count > 0) {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastOutputAt >= OUTPUT_INTERVAL_MS) {
-                        val level = originalMusicLevel(samples, count)
-                        sendMusicPulse(level)
+                        if (selectedMode == "original") sendOriginalMusicPulse(originalControllerMusicLevel(samples, count))
+                        else sendMusicPulse(originalMusicLevel(samples, count))
                         lastOutputAt = now
                     }
                 } else if (count == AudioRecord.ERROR_DEAD_OBJECT ||
@@ -204,27 +210,26 @@ class AudioCaptureService : Service() {
                     break
                 }
             }
+            if (running) stopSelf()
         }, "LEDDMX-original-music-analysis").also { it.start() }
     }
 
+    private data class AudioBands(val level: Int, val bass: Int, val mid: Int, val high: Int)
+
     /**
-     * Phone Music mode: the original app fed Visualizer FFT frames into
-     * VisualizerView.updateVisualizer(). The system-playback source has no
-     * MediaPlayer audio session, so perform the equivalent spectral analysis
-     * directly on captured PCM: Hann window + radix-2 FFT + 20 logarithmic
-     * bands. Return a 0..100 pulse level for setMusicBrightness().
+     * Hann-windowed radix-2 FFT. Returns overall energy and three spectral bands
+     * used by Wall LED's six music-show modes.
      */
-    private fun originalMusicLevel(samples: ShortArray, count: Int): Int {
-        if (count < 256) return 0
+    private fun originalMusicLevel(samples: ShortArray, count: Int): AudioBands {
+        if (count < 256) return AudioBands(0, 0, 0, 0)
         val n = Integer.highestOneBit(count).coerceAtMost(2048)
-        if (n < 256) return 0
+        if (n < 256) return AudioBands(0, 0, 0, 0)
         val real = DoubleArray(n)
         val imag = DoubleArray(n)
         for (i in 0 until n) {
             val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
             real[i] = samples[i].toDouble() / 32768.0 * window
         }
-
         var j = 0
         for (i in 1 until n) {
             var bit = n shr 1
@@ -235,7 +240,6 @@ class AudioCaptureService : Service() {
                 val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
             }
         }
-
         var size = 2
         while (size <= n) {
             val half = size shr 1
@@ -244,33 +248,94 @@ class AudioCaptureService : Service() {
             val stepI = kotlin.math.sin(angle)
             var base = 0
             while (base < n) {
-                var wr = 1.0
-                var wi = 0.0
+                var wr = 1.0; var wi = 0.0
                 for (k in 0 until half) {
-                    val even = base + k
-                    val odd = even + half
+                    val even = base + k; val odd = even + half
                     val tr = wr * real[odd] - wi * imag[odd]
                     val ti = wr * imag[odd] + wi * real[odd]
-                    real[odd] = real[even] - tr
-                    imag[odd] = imag[even] - ti
-                    real[even] += tr
-                    imag[even] += ti
+                    real[odd] = real[even] - tr; imag[odd] = imag[even] - ti
+                    real[even] += tr; imag[even] += ti
                     val nextWr = wr * stepR - wi * stepI
-                    wi = wr * stepI + wi * stepR
-                    wr = nextWr
+                    wi = wr * stepI + wi * stepR; wr = nextWr
                 }
                 base += size
             }
             size = size shl 1
         }
+        val hz = SAMPLE_RATE.toDouble() / n
+        fun bandEnergy(lowHz: Double, highHz: Double): Double {
+            val first = (lowHz / hz).toInt().coerceAtLeast(1)
+            val last = (highHz / hz).toInt().coerceAtMost(n / 2)
+            if (last < first) return 0.0
+            var sum = 0.0
+            for (bin in first..last) sum += kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
+            return sum / (last - first + 1)
+        }
+        var weighted = 0.0
+        for (band in 0 until 20) {
+            val lo = 30.0 * (8000.0 / 30.0).pow(band / 20.0)
+            val hi = 30.0 * (8000.0 / 30.0).pow((band + 1) / 20.0)
+            weighted += bandEnergy(lo, hi)
+        }
+        fun compress(x: Double) = (kotlin.math.ln(1.0 + x * 360.0) / kotlin.math.ln(361.0) * 100.0).toInt().coerceIn(0, 100)
+        return AudioBands(
+            compress(weighted / 20.0),
+            compress(bandEnergy(35.0, 180.0)),
+            compress(bandEnergy(180.0, 2000.0)),
+            compress(bandEnergy(2000.0, 8000.0))
+        )
+    }
 
+    /** Exact 20-band peak FFT transfer function ported from the original LEDDMX Music path. */
+    private fun originalControllerMusicLevel(samples: ShortArray, count: Int): Int {
+        if (count < 256) return 0
+        val n = Integer.highestOneBit(count).coerceAtMost(2048)
+        if (n < 256) return 0
+        val real = DoubleArray(n)
+        val imag = DoubleArray(n)
+        for (i in 0 until n) {
+            val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
+            real[i] = samples[i].toDouble() / 32768.0 * window
+        }
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j xor bit
+            if (i < j) {
+                val tr = real[i]; real[i] = real[j]; real[j] = tr
+                val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
+            }
+        }
+        var size = 2
+        while (size <= n) {
+            val half = size shr 1
+            val angle = -2.0 * Math.PI / size
+            val stepR = kotlin.math.cos(angle)
+            val stepI = kotlin.math.sin(angle)
+            var base = 0
+            while (base < n) {
+                var wr = 1.0; var wi = 0.0
+                for (k in 0 until half) {
+                    val even = base + k; val odd = even + half
+                    val tr = wr * real[odd] - wi * imag[odd]
+                    val ti = wr * imag[odd] + wi * real[odd]
+                    real[odd] = real[even] - tr; imag[odd] = imag[even] - ti
+                    real[even] += tr; imag[even] += ti
+                    val nextWr = wr * stepR - wi * stepI
+                    wi = wr * stepI + wi * stepR; wr = nextWr
+                }
+                base += size
+            }
+            size = size shl 1
+        }
         var weightedEnergy = 0.0
         var weights = 0
         val maxBin = n / 2
         for (band in 0 until 20) {
             val start = (2.0 * (maxBin / 2.0).pow(band / 20.0)).toInt().coerceAtLeast(1)
-            val end = (2.0 * (maxBin / 2.0).pow((band + 1) / 20.0)).toInt().coerceAtLeast(start + 1)
-                .coerceAtMost(maxBin)
+            val end = (2.0 * (maxBin / 2.0).pow((band + 1) / 20.0)).toInt()
+                .coerceAtLeast(start + 1).coerceAtMost(maxBin)
             var peak = 0.0
             for (bin in start until end) {
                 val magnitude = kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
@@ -280,58 +345,8 @@ class AudioCaptureService : Service() {
             weights++
         }
         val spectralLevel = if (weights == 0) 0.0 else weightedEnergy / weights
-        // Log compression keeps quiet playback responsive without clipping peaks.
         return (kotlin.math.ln(1.0 + spectralLevel * 180.0) / kotlin.math.ln(181.0) * 100.0)
             .toInt().coerceIn(0, 100)
-    }
-
-    /**
-     * The Activity owns the UI only. BLE links and music output are owned by
-     * this foreground service, so they survive Activity destruction.
-     */
-    @Suppress("MissingPermission")
-    private fun connectControllers(addresses: Array<String>) {
-        if (Build.VERSION.SDK_INT >= 31 &&
-            checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            sendStatusError("Нет разрешения Bluetooth Connect для фоновой службы")
-            return
-        }
-        val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
-            ?: run { sendStatusError("Bluetooth-адаптер недоступен"); return }
-        addresses.distinct().forEach { address ->
-            if (gattByAddress.containsKey(address)) return@forEach
-            try {
-                val device = adapter.getRemoteDevice(address)
-                val gatt = if (Build.VERSION.SDK_INT >= 23)
-                    device.connectGatt(this, false, controllerCallback, BluetoothDevice.TRANSPORT_LE)
-                else device.connectGatt(this, false, controllerCallback)
-                if (gatt != null) gattByAddress[address] = gatt
-            } catch (e: Exception) {
-                sendStatusError("Не удалось подключить $address: ${e.message}")
-            }
-        }
-        if (addresses.isEmpty()) sendStatusError("Не переданы адреса подключённых контроллеров для Music")
-    }
-
-    private val controllerCallback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                try { gatt.discoverServices() } catch (_: Exception) {}
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                val address = gatt.device.address
-                characteristicByAddress.remove(address)
-                gattByAddress.remove(address)
-                try { gatt.close() } catch (_: Exception) {}
-            }
-        }
-
-        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) return
-            val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(CHARACTERISTIC_UUID)
-                ?: return
-            characteristicByAddress[gatt.device.address] = characteristic
-            sendControllerPacket(gatt.device.address, musicModePacket(selectedMode))
-        }
     }
 
     private fun musicModePacket(mode: Int) = byteArrayOf(
@@ -339,42 +354,66 @@ class AudioCaptureService : Service() {
         0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
     )
 
-    private fun sendMusicPulse(level: Int) {
+    private fun sendOriginalMusicPulse(level: Int) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
         lastPulseAt = now
         val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
-        smoothedLevel = smoothedLevel * 0.58f + boosted * 0.42f
+        smoothedLevel = smoothedLevel * 0.35f + boosted * 0.65f
         val value = smoothedLevel.toInt().coerceIn(0, 100)
         val packet = if (diyMusicEnabled) {
             val r = android.graphics.Color.red(diyColor) * value / 100
             val g = android.graphics.Color.green(diyColor) * value / 100
             val b = android.graphics.Color.blue(diyColor) * value / 100
-            byteArrayOf(0x7B,0xFF.toByte(),0x07,r.toByte(),g.toByte(),b.toByte(),0xFF.toByte(),0xFF.toByte(),0xBF.toByte())
+            byteArrayOf(0x7B, 0xFF.toByte(), 0x07, r.toByte(), g.toByte(), b.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
         } else {
             val scaled = value * 32 / 100
-            byteArrayOf(
-                0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01,
-                0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
-            )
+            byteArrayOf(0x7B, 0xFF.toByte(), 0x01, scaled.toByte(), value.toByte(), 0x01, 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte())
         }
-        gattByAddress.keys.toList().forEach { address ->
-            sendControllerPacket(address, packet)
-        }
+        LedBle.writeAll(packet)
+        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName).putExtra("level", value))
     }
 
-    @Suppress("DEPRECATION", "MissingPermission")
-    private fun sendControllerPacket(address: String, packet: ByteArray) {
-        val gatt = gattByAddress[address] ?: return
-        val characteristic = characteristicByAddress[address] ?: return
-        try {
-            characteristic.value = packet
-            characteristic.writeType =
-                if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
-                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            gatt.writeCharacteristic(characteristic)
-        } catch (_: Exception) { }
+    private fun sendMusicPulse(bands: AudioBands) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
+        lastPulseAt = now
+        val level = (bands.level * sensitivity / 100f).coerceIn(0f, 100f)
+        val bass = (bands.bass * sensitivity / 100f).coerceIn(0f, 100f)
+        val mid = (bands.mid * sensitivity / 100f).coerceIn(0f, 100f)
+        val high = (bands.high * sensitivity / 100f).coerceIn(0f, 100f)
+        smoothedLevel = smoothedLevel * 0.58f + level * 0.42f
+        val value = smoothedLevel.toInt().coerceIn(0, 100)
+        val beat = level > previousLevel * 1.24f && level > 20f && now - lastBeatAt > 260L
+        previousLevel = previousLevel * 0.72f + level * 0.28f
+        if (beat) { beatCount++; lastBeatAt = now }
+        val colors = if (palette.isNotEmpty()) palette else intArrayOf(android.graphics.Color.WHITE)
+        fun scale(color: Int, amount: Float): IntArray = intArrayOf(
+            (android.graphics.Color.red(color) * amount).toInt().coerceIn(0, 255),
+            (android.graphics.Color.green(color) * amount).toInt().coerceIn(0, 255),
+            (android.graphics.Color.blue(color) * amount).toInt().coerceIn(0, 255)
+        )
+        val rgb = if (diyMusicEnabled) {
+            scale(diyColor, value / 100f)
+        } else {
+            when (selectedMode) {
+                "spectrum" -> intArrayOf((bass * 2.55f).toInt(), (mid * 2.55f).toInt(), (high * 2.55f).toInt())
+                "strobe" -> if (now - lastBeatAt < 115L) scale(colors[beatCount.mod(colors.size)], 1f) else intArrayOf(0, 0, 0)
+                "bass" -> scale(colors[(beatCount / 4).mod(colors.size)], bass / 100f)
+                "pulse" -> scale(colors[((now / 3200L).toInt()).mod(colors.size)], bass / 100f)
+                "wave" -> scale(colors[beatCount.mod(colors.size)], (0.25f + value / 135f).coerceIn(0f, 1f))
+                else -> {
+                    val base = if (beat && beatCount % 4 == 1) android.graphics.Color.WHITE else colors[beatCount.mod(colors.size)]
+                    scale(base, (0.2f + value / 125f).coerceIn(0f, 1f))
+                }
+            }
+        }
+        val packet = byteArrayOf(
+            0x7B, 0xFF.toByte(), 0x07, rgb[0].toByte(), rgb[1].toByte(), rgb[2].toByte(),
+            0x00, 0xFF.toByte(), 0xBF.toByte()
+        )
+        LedBle.writeAll(packet)
+        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName).putExtra("level", value))
     }
 
     private fun sendStatusError(message: String) {
@@ -400,6 +439,7 @@ class AudioCaptureService : Service() {
 
     override fun onDestroy() {
         running = false
+        isRunning = false
         try { record?.stop() } catch (_: Exception) {}
         try { worker?.join(500) } catch (_: Exception) {}
         try { record?.release() } catch (_: Exception) {}
@@ -407,9 +447,6 @@ class AudioCaptureService : Service() {
         worker = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
-        characteristicByAddress.clear()
-        gattByAddress.values.toList().forEach { try { it.disconnect(); it.close() } catch (_: Exception) {} }
-        gattByAddress.clear()
         super.onDestroy()
     }
 }
