@@ -375,7 +375,9 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="400" value="220"><span class="val" id="phoneSensVal">220%</span></div>
-          <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing</label>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Use original controller Music mode (4 built-in modes)</label>
+          <div class="row" id="originalMusicOptions" style="display:none"><span class="note">Controller mode</span><select id="originalMusicMode"><option value="0">Music 1</option><option value="1">Music 2</option><option value="2">Music 3</option><option value="3">Music 4</option></select></div>
+          <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
           <p class="note">Captures audio from other apps when Android and the playing app allow it. Android will ask for audio capture permission.</p>
         </div>
 
@@ -1582,6 +1584,7 @@ themePickerCanvas.addEventListener('pointerup',()=>themePickerPointer=false);
 themePickerCanvas.addEventListener('pointercancel',()=>themePickerPointer=false);
 function chooseThemeColor(initial, onPick) {
   themePickerValue=initial; themeColorPreview=true; drawThemePicker();
+  send('color', CMD.color(...hexToRgb(initial)));
   const dlg=$('colorPickerDlg');
   dlg.onclose=()=>{themeColorPreview=false;if(dlg.returnValue==='ok')onPick(themePickerValue);};
   dlg.showModal();
@@ -1897,16 +1900,23 @@ addEventListener('keyup', (e) => {
 
 let music = null;
 let nativeMusic = false;
-$('phoneSens').value = store.get('phoneSens', 220);
+$('phoneSens').value = store.get('phoneSens', 300);
 $('phoneSensVal').textContent = $('phoneSens').value + '%';
 $('phoneDiy').checked = store.get('phoneDiy', false);
+$('phoneOriginal').checked = store.get('phoneOriginal', false);
+$('originalMusicMode').value = String(store.get('originalMusicMode', 0));
+$('originalMusicOptions').style.display = $('phoneOriginal').checked ? '' : 'none';
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
-  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, opts.mode, themeColors(opts.palette).map(rgbToHex).join(','));
+  const original = $('phoneOriginal').checked, controllerMode = +$('originalMusicMode').value;
+  store.set('phoneOriginal', original); store.set('originalMusicMode', controllerMode);
+  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, original ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), controllerMode);
 }
 $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
 $('phoneDiy').onchange = configurePhoneMusic;
+$('phoneOriginal').onchange = () => { $('originalMusicOptions').style.display = $('phoneOriginal').checked ? '' : 'none'; configurePhoneMusic(); };
+$('originalMusicMode').onchange = configurePhoneMusic;
 $('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
 
 async function getAudio() {
@@ -1926,7 +1936,7 @@ async function startMusic() {
   if (opts.source === 'phone') {
     stopShows();
     if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
-    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, opts.mode, themeColors(opts.palette).map(rgbToHex).join(','));
+    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, $('phoneOriginal').checked ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), +$('originalMusicMode').value);
     nativeMusic = true;
     $('micBtn').className = 'off big';
     $('micBtn').querySelector('use').setAttribute('href', '#i-stop');
