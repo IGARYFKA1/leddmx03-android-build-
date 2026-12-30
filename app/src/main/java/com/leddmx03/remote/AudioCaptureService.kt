@@ -59,7 +59,6 @@ class AudioCaptureService : Service() {
     private var previousLevel = 0f
     private var lastBeatAt = 0L
     private var beatCount = 0
-    @Volatile private var lastPulseAt = 0L
     @Volatile private var sensitivity = 100
     @Volatile private var diyMusicEnabled = false
     @Volatile private var diyColor = android.graphics.Color.WHITE
@@ -67,27 +66,26 @@ class AudioCaptureService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val outputLock = Any()
+    private var activePhoneEffect = 0
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) return START_NOT_STICKY
         if (intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        if (intent.action == ACTION_CONFIG) {
-            val oldMode = selectedMode
-            val oldControllerMode = controllerMusicMode
+        val update = intent.action == ACTION_CONFIG
+        if (update != running) {
+            if (!running) stopSelf()
+            return START_NOT_STICKY
+        }
+        synchronized(outputLock) {
             sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 1000)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
             controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(1, 4)
             palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
-            if (selectedMode == "original" && (oldMode != selectedMode || oldControllerMode != controllerMusicMode))
-                LedBle.writeAll(musicModePacket(controllerMusicMode))
-            return START_NOT_STICKY
         }
-        if (running) return START_NOT_STICKY
-        selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
-        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 1).coerceIn(1, 4)
-        palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
-        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
+        if (update) return START_NOT_STICKY
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -198,8 +196,15 @@ class AudioCaptureService : Service() {
                 if (count > 0) {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastOutputAt >= OUTPUT_INTERVAL_MS) {
-                        if (selectedMode == "original") sendOriginalMusicPulse(originalControllerMusicLevel(samples, count))
-                        else sendMusicPulse(originalMusicLevel(samples, count))
+                        synchronized(outputLock) {
+                            val effect = if (selectedMode == "original" && !diyMusicEnabled) controllerMusicMode else 0
+                            if (effect != activePhoneEffect) {
+                                if (effect != 0) LedBle.writeAll(musicModePacket(effect))
+                                activePhoneEffect = effect
+                            }
+                            if (selectedMode == "original") sendOriginalMusicPulse(originalControllerMusicLevel(samples, count))
+                            else sendMusicPulse(originalMusicLevel(samples, count))
+                        }
                         lastOutputAt = now
                     }
                 } else if (count == AudioRecord.ERROR_DEAD_OBJECT ||
@@ -355,9 +360,6 @@ class AudioCaptureService : Service() {
     )
 
     private fun sendOriginalMusicPulse(level: Int) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
-        lastPulseAt = now
         val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
         smoothedLevel = smoothedLevel * 0.35f + boosted * 0.65f
         val value = smoothedLevel.toInt().coerceIn(0, 100)
@@ -376,8 +378,6 @@ class AudioCaptureService : Service() {
 
     private fun sendMusicPulse(bands: AudioBands) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastPulseAt < OUTPUT_INTERVAL_MS) return
-        lastPulseAt = now
         val level = (bands.level * sensitivity / 100f).coerceIn(0f, 100f)
         val bass = (bands.bass * sensitivity / 100f).coerceIn(0f, 100f)
         val mid = (bands.mid * sensitivity / 100f).coerceIn(0f, 100f)

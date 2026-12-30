@@ -2004,6 +2004,12 @@ const MODES = Object.keys(MODE_NOTES);
 
 const pickSource = segmented($('source'), (v) => {
   if (music || stripMic || nativeMusic) stopShows();
+  if (opts.source === 'strip' && v === 'phone') {
+    $('phoneOriginal').checked = true;
+    $('phoneDiy').checked = false;
+    showPhoneEffects();
+    configurePhoneMusic();
+  }
   opts.source = v; saveOpts();
   document.body.classList.toggle('src-strip', v === 'strip');
   $('phoneAudioSettings').style.display = v === 'phone' ? '' : 'none';
@@ -2034,7 +2040,12 @@ function showOpts() {
 
 $('micEq').replaceChildren(...Array.from({ length: 4 }, (_, i) => new Option('Strip effect ' + (i + 1), i + 1)));
 $('micEq').onchange = () => {
-  opts.micEq = +$('micEq').value; saveOpts();
+  selectStripEffect($('micEq').value);
+  syncEffectCenterForMode(false);
+  $('phoneOriginal').checked = true;
+  $('phoneDiy').checked = false;
+  showPhoneEffects();
+  configurePhoneMusic();
   if (stripMic) send('mic', CMD.mic(opts.micEq));
 };
 
@@ -2094,10 +2105,7 @@ addEventListener('keyup', (e) => {
 
 let music = null;
 let nativeMusic = false;
-const savedPhoneSensitivity = store.get('phoneSens', 100);
-// 500% was the old factory default and caused ordinary playback to clip at 100%.
-$('phoneSens').value = savedPhoneSensitivity === 500 ? 100 : savedPhoneSensitivity;
-if (savedPhoneSensitivity === 500) store.set('phoneSens', 100);
+$('phoneSens').value = store.get('phoneSens', 100);
 $('phoneSensVal').textContent = $('phoneSens').value + '%';
 $('phoneDiy').checked = store.get('phoneDiy', false);
 // Default to the controller's full-strip music effects unless the user chose DIY colors.
@@ -2106,14 +2114,18 @@ if (!store.get('phoneControllerEffectsDefaultV1', false)) {
   store.set('phoneControllerEffectsDefaultV1', true);
 }
 $('phoneOriginal').checked = store.get('phoneOriginal', true);
-// Previous builds stored controller modes as zero-based indexes (0..3).
-if (!store.get('originalMusicModeProtocolV1', false)) {
-  const oldMode = Number.parseInt(store.get('originalMusicMode', 0), 10);
-  store.set('originalMusicMode', Math.max(1, Math.min(6, oldMode + 1)));
-  store.set('originalMusicModeProtocolV1', true);
+function selectStripEffect(value) {
+  const mode = Math.min(4, Math.max(1, Number.parseInt(value, 10) || 1));
+  opts.micEq = mode;
+  $('micEq').value = $('originalMusicMode').value = String(mode);
+  store.set('originalMusicMode', mode);
+  saveOpts();
 }
-$('originalMusicMode').value = String(Math.max(1, Math.min(6, Number.parseInt(store.get('originalMusicMode', 1), 10) || 1)));
-$('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
+selectStripEffect(opts.source === 'strip' ? opts.micEq : store.get('originalMusicMode', opts.micEq));
+function showPhoneEffects() {
+  $('originalMusicOptions').style.display = $('phoneOriginal').checked && !$('phoneDiy').checked ? 'grid' : 'none';
+}
+showPhoneEffects();
 // Pixel count is a controller configuration, not an effect-center offset.
 const legacyPixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
 let physicalPixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('physicalPixelCount', 200), 10) || 200));
@@ -2230,12 +2242,17 @@ function configurePhoneMusic() {
   if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, original ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), controllerMode);
 }
 $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
-$('phoneDiy').onchange = configurePhoneMusic;
+$('phoneDiy').onchange = () => {
+  showPhoneEffects();
+  configurePhoneMusic();
+};
 $('phoneOriginal').onchange = () => {
-  $('originalMusicOptions').style.display = $('phoneOriginal').checked ? 'grid' : 'none';
+  if ($('phoneOriginal').checked) $('phoneDiy').checked = false;
+  showPhoneEffects();
   configurePhoneMusic();
 };
 $('originalMusicMode').onchange = () => {
+  selectStripEffect($('originalMusicMode').value);
   syncEffectCenterForMode(true);
   configurePhoneMusic();
 };
@@ -2258,7 +2275,7 @@ async function startMusic() {
   if (opts.source === 'phone') {
     stopShows();
     if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
-    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, $('phoneOriginal').checked ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), +$('originalMusicMode').value);
+    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, $('phoneOriginal').checked ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), selectedControllerMusicMode());
     nativeMusic = true;
     $('micBtn').className = 'off big';
     $('micBtn').querySelector('use').setAttribute('href', '#i-stop');

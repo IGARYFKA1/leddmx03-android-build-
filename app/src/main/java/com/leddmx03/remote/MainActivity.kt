@@ -181,7 +181,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun configureSystemMusic(sensitivity: Int, diy: Boolean, colorHex: String, mode: String, paletteCsv: String, controllerMode: Int) {
             val color = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.WHITE }
-            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 6))
+            val config = PhoneMusicConfig(sensitivity.coerceIn(50, 1000), diy, color, mode, parsePalette(paletteCsv), controllerMode.coerceIn(1, 4))
             if (AudioCaptureService.isRunning) {
                 val i = Intent(this@MainActivity, AudioCaptureService::class.java).apply {
                     action = AudioCaptureService.ACTION_CONFIG
