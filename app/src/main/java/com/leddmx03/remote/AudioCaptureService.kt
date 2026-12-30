@@ -60,7 +60,7 @@ class AudioCaptureService : Service() {
     private var lastBeatAt = 0L
     private var beatCount = 0
     @Volatile private var lastPulseAt = 0L
-    @Volatile private var sensitivity = 300
+    @Volatile private var sensitivity = 100
     @Volatile private var diyMusicEnabled = false
     @Volatile private var diyColor = android.graphics.Color.WHITE
     @Volatile private var smoothedLevel = 0f
