@@ -337,10 +337,20 @@
     <section class="view" id="v-effects">
       <div class="card offline-dim">
         <div class="card-h"><span class="label">Animated effects</span><span class="note" id="fxNow"></span></div>
-        <div class="fx" id="appFx"></div>
-        <div class="row"><span style="font-size:14px">Colors</span><select id="fxTheme" style="flex:1"></select></div>
-        <div class="slider"><span>Speed</span><input type="range" id="fxSpeed" min="10" max="400" value="100"><span class="val" id="fxSpeedVal">1.0×</span></div>
-        <p class="note">The app animates these itself by sending colors to the strips, so they work on any controller and with several strips in sync. They run while this page is open.</p>
+        <div id="fxPicker">
+          <p class="note">Choose an effect. Its color palette and speed are configured on the next screen.</p>
+          <div class="fx" id="appFx"></div>
+        </div>
+        <div id="fxSettings" style="display:none">
+          <div class="row" style="align-items:center">
+            <button id="fxBack" type="button">← Effects</button>
+            <strong id="fxSelectedName"></strong>
+          </div>
+          <div class="row"><span style="font-size:14px">Colors</span><select id="fxTheme" style="flex:1"></select></div>
+          <div class="slider"><span>Speed</span><input type="range" id="fxSpeed" min="10" max="400" value="100"><span class="val" id="fxSpeedVal">1.0×</span></div>
+          <div class="row"><button id="fxStart" type="button" class="primary big">Start effect</button><button id="fxStop" type="button">Stop</button></div>
+          <p class="note">The app animates this effect by sending colors to the strips. It works with several strips in sync while the app is open.</p>
+        </div>
       </div>
 
       <div class="card offline-dim">
@@ -1793,14 +1803,32 @@ function audioTicker(onTick) {
 }
 
 let appFx = null;
+let selectedAppFx = store.get('selectedAppFx', Object.keys(APP_EFFECTS)[0]);
+function showFxSettings(key) {
+  if (!APP_EFFECTS[key]) return;
+  selectedAppFx=key; store.set('selectedAppFx',key);
+  $('fxPicker').style.display='none';
+  $('fxSettings').style.display='';
+  $('fxSelectedName').textContent=APP_EFFECTS[key].name;
+  $('fxNow').textContent=appFx?.key===key?'Running':'';
+  $('fxStart').textContent=appFx?.key===key?'Restart effect':'Start effect';
+}
+function showFxPicker() {
+  $('fxSettings').style.display='none';
+  $('fxPicker').style.display='';
+}
 for (const [key, fx] of Object.entries(APP_EFFECTS)) {
   const b = document.createElement('button');
   b.dataset.fx = key;
   b.innerHTML = '<div class="strip-prev"></div><span></span>';
   b.querySelector('span').textContent = fx.name;
-  b.onclick = () => appFx?.key === key ? stopShows() : startAppFx(key);
+  b.onclick = () => showFxSettings(key);
   $('appFx').append(b);
 }
+$('fxBack').onclick=showFxPicker;
+$('fxStart').onclick=()=>startAppFx(selectedAppFx);
+$('fxStop').onclick=()=>{stopShows();$('fxNow').textContent='';$('fxStart').textContent='Start effect';};
+showFxPicker();
 const fxSpeed = () => $('fxSpeed').value / 100;
 sliderLabel('fxSpeed', v => (v / 100).toFixed(1) + '×');
 $('fxSpeed').addEventListener('change', () => store.set('fxSpeed', +$('fxSpeed').value));
