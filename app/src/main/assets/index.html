@@ -157,7 +157,7 @@
           background: var(--surface); }
   .pill button { border: none; border-radius: 0; padding: 8px 12px; background: transparent; display: inline-flex; align-items: center; gap: 8px; }
   .pill button + button { border-left: 1px solid var(--border); color: var(--muted); padding: 8px 10px; }
-  .pill .sw { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); }
+  .pill .sw, #fillColor .sw { display:inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); }
   .grid-btns { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
 
   /* Color view */
@@ -318,7 +318,7 @@
         </div>
         <div class="slider"><span>Brightness</span><input type="range" id="bright" min="1" max="100" value="100"><span class="val" id="brightVal">100%</span></div>
         <div class="swatches" id="swatches"></div>
-        <div class="card-h"><span class="label">Favorite colors</span><button id="colorFavAdd">Save current</button></div>
+        <div class="card-h"><span class="label">Color scenes</span><button id="colorFavAdd">Save as scene</button></div>
         <div class="chips" id="colorFavs" data-empty="Save a color with its brightness for quick access."></div>
       </div>
 
@@ -355,7 +355,7 @@
 
       <div class="card offline-dim">
         <div id="controllerFxPicker">
-          <div class="card-h"><span class="label">Built-in controller effects</span><span class="note">210 named effects</span></div>
+          <div class="card-h"><span class="label">Built-in controller effects</span><span class="note">210 variants</span></div>
           <input type="search" id="effSearch" placeholder="Search effects by name…" aria-label="Search controller effects">
           <div class="fx" id="controllerFxList"></div>
           <div class="label">Favorites</div>
@@ -368,6 +368,7 @@
             <button id="effFav" type="button" title="Add to favorites">☆</button>
           </div>
           <p class="note" id="effSelectedId"></p>
+          <div id="effVariants" style="display:grid;gap:10px"></div>
           <div class="slider"><span>Speed</span><input type="range" id="effSpeed" min="1" max="255" value="128"><span class="val" id="effSpeedVal">128</span></div>
           <div class="slider"><span>Brightness</span><input type="range" id="effBrightness" min="1" max="100" value="100"><span class="val" id="effBrightnessVal">100%</span></div>
           <div class="row"><button id="effStart" class="primary big" type="button">Start effect</button><button id="effStop" type="button">Stop</button></div>
@@ -400,13 +401,18 @@
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
           <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
-          <label class="check"><input type="checkbox" id="phoneOriginal"> Use phone audio with 4 controller Strip Mic effects</label>
+          <label class="check"><input type="checkbox" id="phoneOriginal"> Controller effects · phone audio</label>
           <div id="originalMusicOptions" style="display:none;gap:12px">
             <div class="row"><span class="note">Controller effect</span><select id="originalMusicMode"><optgroup label="Controller microphone effects · driven by phone audio"><option value="1">Strip effect 1</option><option value="2">Strip effect 2</option><option value="3">Strip effect 3</option><option value="4">Strip effect 4</option></optgroup></select></div>
-            <div class="slider"><span>Effect center offset</span><input type="range" id="musicEffectCenterRange" min="1" max="1024" value="200"><input type="number" id="musicEffectCenterNumber" min="1" max="1024" step="1" value="200" style="width:76px"></div>
+            <div class="slider"><span>Active LEDs</span><input type="range" id="musicEffectCenterRange" min="1" max="1024" value="200"><input type="number" id="musicEffectCenterNumber" min="1" max="1024" step="1" value="200" style="width:76px"></div>
             <p class="note">Saved separately for each of the four Strip Mic effects. The current controller protocol applies this through its pixel-count configuration; it is not a verified independent spatial-center command and can override the Active LED zone while this effect is selected.</p>
           </div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
+          <label class="check"><input type="checkbox" id="phoneFill"> Progressive fill · experimental</label>
+          <div id="fillOptions" hidden>
+            <div class="row"><button id="fillColor"><span class="sw"></span> Fill color</button><span id="fillCount" class="note"></span></div>
+            <p class="note">Uses the active LED count in Strip settings. Changes the controller’s pixel configuration during playback. Some controllers may persist these writes or flicker. Stop to restore the configured length.</p>
+          </div>
           <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
           <p class="note">Captures audio from other apps when Android and the playing app allow it. Android will ask for audio capture permission.</p>
         </div>
@@ -1067,8 +1073,8 @@ const CMD = {
   bright: (p) => frame(0x7b, 0xff, 0x01, Math.floor(p * 32 / 100), p, 0x00, 0xff, 0xff, 0xbf),
   effect: (i) => frame(0x7b, 0xff, 0x03, i, 0xff, 0xff, 0xff, 0xff, 0xbf),
   speed:  (s) => frame(0x7b, 0xff, 0x02, s, 0x00, 0xff, 0xff, 0xff, 0xbf),
-  // Experimental: the controller's own microphone. eq 0 turns it off, 1-255 pick its effect.
-  mic:    (eq) => frame(0x7b, 0xff, 0x0b, eq, 0x00, 0xff, 0xff, 0xff, 0xbf),
+  // MusicFragment uses zero-based styles in the BLE frame.
+  mic:    (eq) => frame(0x7b, 0xff, 0x0b, eq - 1, 0x00, 0xff, 0xff, 0xff, 0xbf),
   // Experimental: custom pattern. Send every color of the list (pos counts from 1), then the
   // mode and the direction.
   patternColor: (pos, size, [r, g, b]) => frame(0x7b, pos, 0x0e, 0xfd, r, g, b, size, 0xbf),
@@ -1250,11 +1256,11 @@ if (window.AndroidBle && !navigator.bluetooth) {
   const links = {};
   let n = 0;
   window.__ble = {
-    onStatus(key, state, detail) {
+    onStatus(key, state, detail, address) {
       const l = links[key];
       if (!l) return;
       const p = l.pendingConnect;
-      if (state === 'connected') { l.device.name = detail; l.pendingConnect = null; p?.resolve(l.server); }
+      if (state === 'connected') { l.device.address = address; l.device.name = detail; l.pendingConnect = null; p?.resolve(l.server); }
       else if (state === 'failed') { l.pendingConnect = null; p?.reject(new Error(detail)); setStatus(detail); }
       else if (state === 'disconnected') l.onDisconnect.forEach(fn => fn());
     },
@@ -1338,9 +1344,26 @@ function renderStrips() {
     row.className = 'item' + (s.off || !s.ch ? ' dim' : '');
     row.innerHTML = '<span class="badge"><svg class="i"><use href="#i-bt"/></svg></span><div class="name"></div><div class="acts"><button class="on">On</button><button class="off">Off</button><button title="Disconnect">✕</button></div>';
     const name = row.querySelector('.name');
-    name.textContent = s.name;
+    const identity = s.device?.address || (!window.AndroidBle && s.device?.id);
+    const aliasKey = 'alias.' + identity;
+    name.textContent = identity ? store.get(aliasKey, s.name) : s.name;
+    if (identity && (s.device.address || !window.AndroidBle)) {
+      name.style.userSelect = 'none';
+      name.style.overflowWrap = 'anywhere';
+      name.title = 'Hold to rename';
+      let timer;
+      const rename = async () => {
+        clearTimeout(timer);
+        if ($('nameDlg').open) return;
+        const alias = await askName('Rename controller', store.get(aliasKey, s.name));
+        if (alias) { store.set(aliasKey, alias); renderStrips(); }
+      };
+      name.onpointerdown = () => { timer = setTimeout(rename, 550); };
+      name.onpointerup = name.onpointercancel = name.onpointerleave = () => clearTimeout(timer);
+      name.oncontextmenu = e => { e.preventDefault(); rename(); };
+    }
     const small = document.createElement('small');
-    small.textContent = s.state + (s.ch && s.off ? ', switched off' : '');
+    small.textContent = (s.ch && identity ? 'Hold to rename · ' : '') + s.state + (s.ch && s.off ? ', switched off' : '');
     name.append(small);
     const [on, off, remove] = row.querySelectorAll('button');
     on.onclick = () => setStripPower(s, true);
@@ -1460,7 +1483,7 @@ $('activity').onclick = () => { activity?.stop(); };
 function showColor(hexColor) {
   $('color').value = hexColor;
   $('hex').textContent = hexColor.toUpperCase();
-  $('orb').style.background = hexColor;
+  $('orb').style.background = 'transparent';
   $('orb').style.setProperty('--glow', hexColor);
   drawColorWheel();
 }
@@ -1474,15 +1497,23 @@ $('color').oninput = (e) => setColor(e.target.value);
 
 // The original app's circular HSV picker, rendered natively in the Wall LED page.
 const wheelCanvas = $('colorWheel'), wheelCtx = wheelCanvas.getContext('2d');
-const wheelImage = wheelCtx.createImageData(256, 256);
-for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-  const dx = x - 127.5, dy = y - 127.5, d = Math.hypot(dx, dy), i = (y * 256 + x) * 4;
-  if (d <= 124) {
-    const rgb = hsv((Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1, d / 124, 1);
-    wheelImage.data[i] = rgb[0]; wheelImage.data[i + 1] = rgb[1]; wheelImage.data[i + 2] = rgb[2]; wheelImage.data[i + 3] = 255;
+function makeWheel(canvas, ctx, size, radius) {
+  const scale = Math.min(3, Math.ceil(window.devicePixelRatio || 1) + 1);
+  const n = canvas.width = canvas.height = size * scale;
+  ctx.scale(scale, scale);
+  const pixels = ctx.createImageData(n,n);
+  const edge = radius * scale;
+  for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
+    const dx=x+.5-n/2, dy=y+.5-n/2, d=Math.hypot(dx,dy);
+    if (d >= edge+.5) continue;
+    const rgb=hsv((Math.atan2(dy,dx)/(2*Math.PI)+1)%1, Math.min(1,d/edge),1);
+    const i=4*(y*n+x);
+    pixels.data[i]=rgb[0]; pixels.data[i+1]=rgb[1]; pixels.data[i+2]=rgb[2];
+    pixels.data[i+3]=255*Math.min(1,edge+.5-d);
   }
+  return pixels;
 }
-wheelCtx.putImageData(wheelImage, 0, 0);
+const wheelImage = makeWheel(wheelCanvas,wheelCtx,256,124);
 function drawColorWheel() {
   if (!wheelCanvas) return;
   wheelCtx.putImageData(wheelImage, 0, 0);
@@ -1496,7 +1527,7 @@ function drawColorWheel() {
     hue = (hue / 6 + 1) % 1;
   }
   const sat = max ? delta / max : 0, angle = hue * Math.PI * 2, radius = sat * 124;
-  const x = 127.5 + Math.cos(angle) * radius, y = 127.5 + Math.sin(angle) * radius;
+  const x = 128 + Math.cos(angle) * radius, y = 128 + Math.sin(angle) * radius;
   wheelCtx.beginPath(); wheelCtx.arc(x, y, 7, 0, Math.PI * 2);
   wheelCtx.lineWidth = 3; wheelCtx.strokeStyle = '#fff'; wheelCtx.stroke();
   wheelCtx.beginPath(); wheelCtx.arc(x, y, 9, 0, Math.PI * 2);
@@ -1505,8 +1536,8 @@ function drawColorWheel() {
 let wheelPointer = false;
 function pickWheelColor(e) {
   const rect = wheelCanvas.getBoundingClientRect();
-  const dx = (e.clientX - rect.left) * 256 / rect.width - 127.5;
-  const dy = (e.clientY - rect.top) * 256 / rect.height - 127.5;
+  const dx = (e.clientX - rect.left) * 256 / rect.width - 128;
+  const dy = (e.clientY - rect.top) * 256 / rect.height - 128;
   const distance = Math.min(124, Math.hypot(dx, dy));
   const hue = (Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1;
   setColor(rgbToHex(hsv(hue, distance / 124, 1)));
@@ -1515,34 +1546,47 @@ wheelCanvas.addEventListener('pointerdown', e => { wheelPointer = true; wheelCan
 wheelCanvas.addEventListener('pointermove', e => { if (wheelPointer) pickWheelColor(e); });
 wheelCanvas.addEventListener('pointerup', () => { wheelPointer = false; });
 wheelCanvas.addEventListener('pointercancel', () => { wheelPointer = false; });
-const savedColorFavorites = store.get('colorFavorites', []);
+let scenes = store.get('scenes', []);
+function colorScenes() { return scenes.filter(sc => !sc.effect); }
+function commitScenes() {
+  store.set('scenes', scenes);
+  renderScenes();
+}
+if (!store.get('colorsMigratedV1', false)) {
+  for (const {color,brightness} of store.get('colorFavorites', [])) {
+    if (colorScenes().some(sc => sc.color === color && sc.bright === brightness)) continue;
+    const base = color.toUpperCase() + ' · ' + brightness + '%';
+    let name = base, i = 1;
+    while (scenes.some(sc => sc.name === name)) name = base + ' (' + (++i) + ')';
+    scenes.push({name,color,bright:brightness,effect:0});
+  }
+  store.set('scenes',scenes);
+  store.set('colorsMigratedV1',true);
+}
 function editSavedColor(item) {
   chooseThemeColor(item.color, value=>{
     item.color=value;
-    store.set('colorFavorites',savedColorFavorites);
-    renderColorFavorites();
+    commitScenes();
   });
 }
 function showSavedColorActions(item) {
   const dlg=$('colorFavoriteDlg');
   dlg.onclose=()=>{
     if(dlg.returnValue==='delete') {
-      const i=savedColorFavorites.indexOf(item);
-      if(i>=0)savedColorFavorites.splice(i,1);
-      store.set('colorFavorites',savedColorFavorites);
-      renderColorFavorites();
+      scenes = scenes.filter(sc => sc !== item);
+      commitScenes();
     } else if(dlg.returnValue==='edit') editSavedColor(item);
   };
   dlg.showModal();
 }
 function renderColorFavorites() {
-  $('colorFavs').replaceChildren(...savedColorFavorites.map(item => {
+  $('colorFavs').replaceChildren(...colorScenes().map(item => {
     const b = document.createElement('button');
     b.type='button'; b.className = 'pill';
     b.innerHTML = '<span class="sw"></span><span></span>';
     b.querySelector('.sw').style.background = item.color;
-    b.querySelector('span:last-child').textContent = item.color.toUpperCase() + ' · ' + item.brightness + '%';
-    b.onclick = () => { if(b.dataset.longpress==='1'){b.dataset.longpress='0';return;} setColor(item.color); setBright(item.brightness); };
+    b.querySelector('span:last-child').textContent = item.name + ' · ' + item.bright + '%';
+    b.onclick = () => { if(b.dataset.longpress==='1'){b.dataset.longpress='0';return;} applyScene(item); };
     let holdTimer=0, held=false;
     b.addEventListener('pointerdown',()=>{
       held=false;
@@ -1552,21 +1596,20 @@ function renderColorFavorites() {
     b.addEventListener('pointerup',cancelHold);
     b.addEventListener('pointerleave',cancelHold);
     b.addEventListener('pointercancel',cancelHold);
-    b.oncontextmenu=e=>{e.preventDefault();showSavedColorActions(item);};
+    b.oncontextmenu=e=>{e.preventDefault();cancelHold();if (!$('colorFavoriteDlg').open) showSavedColorActions(item);};
     return b;
   }));
 }
-$('colorFavAdd').onclick = () => {
-  const item = { color: $('color').value, brightness: +$('bright').value };
-  const existing = savedColorFavorites.findIndex(x => x.color === item.color && x.brightness === item.brightness);
-  if (existing >= 0) savedColorFavorites.splice(existing, 1);
-  savedColorFavorites.unshift(item);
-  savedColorFavorites.splice(24);
-  store.set('colorFavorites', savedColorFavorites);
-  renderColorFavorites();
-  toast('Color saved. Long-press to remove.');
+$('colorFavAdd').onclick = async () => {
+  const color = $('color').value, bright = +$('bright').value;
+  let index = colorScenes().length + 1;
+  while (scenes.some(sc => sc.name === 'Color ' + index)) index++;
+  const name = await askName('Save color scene', 'Color ' + index);
+  if (!name || (scenes.some(sc => sc.name === name) && !confirm('Replace this scene?'))) return;
+  scenes = [{name,color,bright,effect:0}, ...scenes.filter(sc => sc.name !== name)];
+  commitScenes();
+  toast('Scene saved');
 };
-renderColorFavorites();
 
 const SWATCHES = ['#ff0000', '#ff4000', '#ffb000', '#00ff00', '#00ffd0', '#0000ff', '#8000ff', '#ff00a0',
                   '#ffffff', '#ffd9a0', '#ff8c40', '#ff2060', '#40a0ff', '#a0ff40', '#6000ff', '#ff60ff'];
@@ -1625,12 +1668,50 @@ function setEffect(i) {
   currentEffect = i;
   send('effect', CMD.effect(i));
 }
+const fxColors = {RD:'Red',GN:'Green',BU:'Blue',CN:'Cyan',YE:'Yellow',VT:'Violet',WH:'White',BK:'Black'};
+function describeEffect({id,name}) {
+  const dir = /^(Forward|Backward|Open|Close) /.exec(name)?.[1] || '';
+  const rest = name.slice(dir ? dir.length+1 : 0);
+  const family = /^(Curtain Swab|Curtain|Dreaming|6 Colors|Trailing|Streaming|Follow Spot|Flutter|Hop|Strobe|Horse Race|Run|Flow|Swab)\b/.exec(rest)?.[0] || 'Chase';
+  const color = rest.slice(family === 'Chase' ? 0 : family.length).trim()
+    .replace(/7 colors?/i,'7 colors').replace(/ON /g,'on ').replace(/[A-Z]{2}/g,c=>fxColors[c]||c).replaceAll('/',' / ');
+  return {id,name,dir,color,family};
+}
+const effectGroups = new Map();
+for (const effect of CONTROLLER_EFFECTS.map(describeEffect)) {
+  if (!effectGroups.has(effect.family)) effectGroups.set(effect.family,[]);
+  effectGroups.get(effect.family).push(effect);
+}
+function showVariants(id) {
+  const selected = describeEffect(CONTROLLER_EFFECTS.find(e=>e.id===id));
+  const group = effectGroups.get(selected.family);
+  $('effSelectedName').textContent = selected.family;
+  const root = $('effVariants');
+  root.replaceChildren();
+  function choice(label, options, current, onPick) {
+    if (options.length < 2) return;
+    const row = document.createElement('label');
+    row.className='row'; row.textContent=label;
+    const select=document.createElement('select');
+    select.style.cssText='flex:1;min-width:0';
+    for (const text of options) select.add(new Option(text,text));
+    select.value=current;
+    select.onchange=()=>openControllerEffectSettings(onPick(select.value).id);
+    row.append(select); root.append(row);
+  }
+  const colors = [...new Set(group.map(e=>e.color))];
+  choice('Color',colors,selected.color,color=>group.find(e=>e.color===color && e.dir===selected.dir)||group.find(e=>e.color===color));
+  const matching=group.filter(e=>e.color===selected.color);
+  choice('Direction',[...new Set(matching.map(e=>e.dir))],selected.dir,dir=>matching.find(e=>e.dir===dir));
+  const duplicates=matching.filter(e=>e.dir===selected.dir);
+  choice('Variant',duplicates.map(e=>'#'+e.id),'#'+id,key=>duplicates.find(e=>'#'+e.id===key));
+}
 function openControllerEffectSettings(id) {
   selectedControllerEffect = id;
   store.set('selectedControllerEffect', id);
   $('controllerFxPicker').style.display = 'none';
   $('controllerFxSettings').style.display = '';
-  $('effSelectedName').textContent = effectName(id);
+  showVariants(id);
   $('effSelectedId').textContent = 'LEDDMX-03 · Effect #' + id;
   $('effSpeed').value = controllerEffectSpeed;
   $('effSpeedVal').textContent = String(controllerEffectSpeed);
@@ -1644,17 +1725,21 @@ function showControllerEffectPicker() {
 }
 function renderControllerEffects(filter = '') {
   const q = filter.trim().toLowerCase();
-  const items = CONTROLLER_EFFECTS.filter(effect => !q || effect.name.toLowerCase().includes(q) || String(effect.id).includes(q));
-  $('controllerFxList').replaceChildren(...items.map(effect => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.innerHTML = '<span class="strip-prev"></span><span></span><small></small>';
-    button.querySelector('.strip-prev').style.background = 'linear-gradient(90deg, hsl(' + ((effect.id*47)%360) + ' 85% 55%), hsl(' + ((effect.id*47+110)%360) + ' 85% 55%))';
-    button.querySelector('span:nth-child(2)').textContent = effect.name;
-    button.querySelector('small').textContent = '#' + effect.id;
-    button.onclick = () => openControllerEffectSettings(effect.id);
-    return button;
-  }));
+  const buttons = [];
+  for (const [family, group] of effectGroups) {
+    const match = group.find(e=>[family,e.color,e.name,'#'+e.id].some(t=>t.toLowerCase().includes(q)));
+    if (!match) continue;
+    const button=document.createElement('button');
+    button.type='button';
+    const title=document.createElement('span'), info=document.createElement('small');
+    title.textContent=family;
+    info.textContent=group.length===1 ? group[0].color : group.length+' variants';
+    button.append(title,info);
+    button.onclick=()=>openControllerEffectSettings((q ? match : group.find(e=>e.id===selectedControllerEffect)||match).id);
+    buttons.push(button);
+  }
+  $('controllerFxList').replaceChildren(...buttons);
+  if (!buttons.length) $('controllerFxList').textContent='No matching effects';
 }
 $('effSearch').addEventListener('input', () => renderControllerEffects($('effSearch').value));
 $('effBack').onclick = showControllerEffectPicker;
@@ -1699,14 +1784,7 @@ let themePickerCommit = null;
 let themePickerValue = '#ffffff';
 const themePickerCanvas = $('themeColorWheel');
 const themePickerCtx = themePickerCanvas.getContext('2d');
-const themePickerPixels = themePickerCtx.createImageData(330, 330);
-for (let y = 0; y < 330; y++) for (let x = 0; x < 330; x++) {
-  const dx = x - 164.5, dy = y - 164.5, d = Math.hypot(dx, dy), i = (y * 330 + x) * 4;
-  if (d <= 160) {
-    const rgb = hsv((Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1, d / 160, 1);
-    themePickerPixels.data[i] = rgb[0]; themePickerPixels.data[i + 1] = rgb[1]; themePickerPixels.data[i + 2] = rgb[2]; themePickerPixels.data[i + 3] = 255;
-  }
-}
+const themePickerPixels = makeWheel(themePickerCanvas,themePickerCtx,330,160);
 function drawThemePicker() {
   themePickerCtx.putImageData(themePickerPixels, 0, 0);
   const [r,g,b] = hexToRgb(themePickerValue), max = Math.max(r,g,b)/255, min = Math.min(r,g,b)/255, delta=max-min;
@@ -1717,14 +1795,14 @@ function drawThemePicker() {
     else hue=(r-g)/255/delta+4;
     hue=(hue/6+1)%1;
   }
-  const sat=max?delta/max:0, a=hue*Math.PI*2, rad=sat*160, x=164.5+Math.cos(a)*rad, y=164.5+Math.sin(a)*rad;
+  const sat=max?delta/max:0, a=hue*Math.PI*2, rad=sat*160, x=165+Math.cos(a)*rad, y=165+Math.sin(a)*rad;
   themePickerCtx.beginPath(); themePickerCtx.arc(x,y,9,0,Math.PI*2); themePickerCtx.lineWidth=4; themePickerCtx.strokeStyle='#fff'; themePickerCtx.stroke();
   themePickerCtx.beginPath(); themePickerCtx.arc(x,y,12,0,Math.PI*2); themePickerCtx.lineWidth=1; themePickerCtx.strokeStyle='#111'; themePickerCtx.stroke();
   $('themeColorPreview').style.background = themePickerValue;
 }
 function setThemePickerPoint(e) {
   const rect=themePickerCanvas.getBoundingClientRect();
-  const dx=(e.clientX-rect.left)*330/rect.width-164.5, dy=(e.clientY-rect.top)*330/rect.height-164.5;
+  const dx=(e.clientX-rect.left)*330/rect.width-165, dy=(e.clientY-rect.top)*330/rect.height-165;
   const rad=Math.min(160,Math.hypot(dx,dy)), hue=(Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
   themePickerValue=rgbToHex(hsv(hue,rad/160,1)); drawThemePicker();
   if(themeColorPreview) send('color', CMD.color(...hexToRgb(themePickerValue)));
@@ -1750,18 +1828,18 @@ function renderPickerPalette() {
   };
   root.replaceChildren();
   section('Standard colors',SWATCHES);
-  section('Saved colors',savedColorFavorites,true);
+  section('Color scenes',colorScenes(),true);
 }
-function chooseThemeColor(initial, onPick) {
+function chooseThemeColor(initial, onPick, preview=true) {
   const previous=initial;
-  themePickerValue=initial; themeColorPreview=true; drawThemePicker();
+  themePickerValue=initial; themeColorPreview=preview; drawThemePicker();
   renderPickerPalette();
-  send('color', CMD.color(...hexToRgb(initial)));
+  if(preview) send('color', CMD.color(...hexToRgb(initial)));
   const dlg=$('colorPickerDlg');
   dlg.onclose=()=>{
     themeColorPreview=false;
     if(dlg.returnValue==='ok') onPick(themePickerValue);
-    else send('color', CMD.color(...hexToRgb(previous)));
+    else if(preview) send('color', CMD.color(...hexToRgb(previous)));
   };
   dlg.showModal();
 }
@@ -2005,6 +2083,7 @@ const MODES = Object.keys(MODE_NOTES);
 const pickSource = segmented($('source'), (v) => {
   if (music || stripMic || nativeMusic) stopShows();
   if (opts.source === 'strip' && v === 'phone') {
+    $('phoneFill').checked = false;
     $('phoneOriginal').checked = true;
     $('phoneDiy').checked = false;
     showPhoneEffects();
@@ -2042,6 +2121,7 @@ $('micEq').replaceChildren(...Array.from({ length: 4 }, (_, i) => new Option('St
 $('micEq').onchange = () => {
   selectStripEffect($('micEq').value);
   syncEffectCenterForMode(false);
+  $('phoneFill').checked = false;
   $('phoneOriginal').checked = true;
   $('phoneDiy').checked = false;
   showPhoneEffects();
@@ -2122,7 +2202,17 @@ function selectStripEffect(value) {
   saveOpts();
 }
 selectStripEffect(opts.source === 'strip' ? opts.micEq : store.get('originalMusicMode', opts.micEq));
+let fillColor = store.get('fillColor','#00bbff');
+$('fillColor').querySelector('.sw').style.background = fillColor;
+$('fillColor').onclick = () => chooseThemeColor(fillColor, value => {
+  fillColor = value;
+  store.set('fillColor',value);
+  $('fillColor').querySelector('.sw').style.background = value;
+  configurePhoneMusic();
+}, false);
 function showPhoneEffects() {
+  $('fillOptions').hidden = !$('phoneFill').checked;
+  if ($('phoneFill').checked) $('fillCount').textContent = activePixelCount + ' LEDs';
   $('originalMusicOptions').style.display = $('phoneOriginal').checked && !$('phoneDiy').checked ? 'grid' : 'none';
 }
 showPhoneEffects();
@@ -2147,6 +2237,10 @@ function applyStripConfiguration() {
   store.set('activePixelCount', activePixelCount);
   store.set('colorOrder', colorOrder);
   $('pixelConfigStatus').textContent = 'Applying: ' + activePixelCount + ' active LEDs of ' + physicalPixelCount + ' · ' + ['RGB','RBG','GRB','GBR','BRG','BGR'][colorOrder - 1] + '…';
+  if ($('phoneFill').checked) {
+    showPhoneEffects();
+    if (nativeMusic) { configurePhoneMusic(); return; }
+  }
   send('config', CMD.configPixels(activePixelCount, colorOrder));
   $('pixelConfigStatus').textContent = 'Applied: ' + activePixelCount + ' active LEDs · ' + ['RGB','RBG','GRB','GBR','BRG','BGR'][colorOrder - 1] + '.';
 }
@@ -2234,26 +2328,43 @@ $('musicEffectCenterNumber').onchange = () => {
 };
 updateEffectCenterBounds();
 syncEffectCenterForMode(false);
+function phoneOutput() {
+  if ($('phoneFill').checked) return [fillColor, 'fill:' + activePixelCount + ':' + colorOrder];
+  return [$('color').value, $('phoneOriginal').checked ? 'original' : opts.mode];
+}
+$('phoneFill').onchange = () => {
+  if ($('phoneFill').checked && nativeMusic && !confirm('Progressive fill repeatedly changes the controller LED count. Continue?')) {
+    $('phoneFill').checked = false;
+    return;
+  }
+  if ($('phoneFill').checked) {
+    $('phoneOriginal').checked = $('phoneDiy').checked = false;
+    clearTimeout(effectCenterApplyTimer);
+  }
+  showPhoneEffects();
+  configurePhoneMusic();
+};
 function configurePhoneMusic() {
   const sens = +$('phoneSens').value, diy = $('phoneDiy').checked;
   store.set('phoneSens', sens); store.set('phoneDiy', diy);
   const original = $('phoneOriginal').checked, controllerMode = selectedControllerMusicMode();
   store.set('phoneOriginal', original); store.set('originalMusicMode', controllerMode);
-  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, $('color').value, original ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), controllerMode);
+  if (nativeMusic) window.AndroidBle?.configureSystemMusic(sens, diy, ...phoneOutput(), themeColors(opts.palette).map(rgbToHex).join(','), controllerMode);
 }
 $('phoneSens').addEventListener('input', () => { $('phoneSensVal').textContent = $('phoneSens').value + '%'; configurePhoneMusic(); });
 $('phoneDiy').onchange = () => {
+  if ($('phoneDiy').checked) $('phoneFill').checked = false;
   showPhoneEffects();
   configurePhoneMusic();
 };
 $('phoneOriginal').onchange = () => {
-  if ($('phoneOriginal').checked) $('phoneDiy').checked = false;
+  if ($('phoneOriginal').checked) $('phoneFill').checked = $('phoneDiy').checked = false;
   showPhoneEffects();
   configurePhoneMusic();
 };
 $('originalMusicMode').onchange = () => {
   selectStripEffect($('originalMusicMode').value);
-  syncEffectCenterForMode(true);
+  syncEffectCenterForMode(false);
   configurePhoneMusic();
 };
 $('color').addEventListener('input', () => { if (nativeMusic) configurePhoneMusic(); });
@@ -2275,7 +2386,8 @@ async function startMusic() {
   if (opts.source === 'phone') {
     stopShows();
     if (!window.AndroidBle?.startSystemMusic) { $('sceneText').textContent = 'Native phone playback capture is unavailable.'; return; }
-    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, $('color').value, $('phoneOriginal').checked ? 'original' : opts.mode, themeColors(opts.palette).map(rgbToHex).join(','), selectedControllerMusicMode());
+    if ($('phoneFill').checked && !confirm('Progressive fill repeatedly changes the controller LED count. Use only if your controller supports frequent configuration updates. Continue?')) return;
+    window.AndroidBle.startSystemMusic(+$('phoneSens').value, $('phoneDiy').checked, ...phoneOutput(), themeColors(opts.palette).map(rgbToHex).join(','), selectedControllerMusicMode());
     nativeMusic = true;
     $('micBtn').className = 'off big';
     $('micBtn').querySelector('use').setAttribute('href', '#i-stop');
@@ -2532,7 +2644,7 @@ function startStripMic() {
 function stopStripMic() {
   if (!stripMic) return;
   stripMic = false;
-  send('mic', CMD.mic(0));
+  send('color', CMD.color(...hexToRgb($('color').value)));
   $('micBtn').className = 'primary big';
   $('micBtn').querySelector('use').setAttribute('href', '#i-play');
   $('micBtn').querySelector('span').textContent = 'Start the strip microphone';
@@ -2650,9 +2762,9 @@ window.onNativeAudioLevel = (level, error) => {
     return;
   }
   if (!nativeMusic) return;
-  $('sceneText').textContent = 'Phone playback · ' + Math.round(level) + '%';
+  $('sceneText').textContent = ($('phoneFill').checked ? 'Strip filled · ' : 'Phone playback · ') + Math.round(level) + '%';
   $('energy').firstElementChild.style.width = Math.max(0, Math.min(100, level)) + '%';
-  $('preview').style.background = $('color').value;
+  $('preview').style.background = phoneOutput()[0];
 };
 
 // ---------------------------------------------------------------------------
@@ -2664,8 +2776,8 @@ function applyScene(sc) {
   setBright(sc.bright);
 }
 
-let scenes = store.get('scenes', []);
 function renderScenes() {
+  renderColorFavorites();
   $('scenes').replaceChildren(...scenes.map(sc => pill(sc.name, sc.effect ? null : sc.color, () => applyScene(sc), () => {
     scenes = scenes.filter(o => o !== sc);
     store.set('scenes', scenes);

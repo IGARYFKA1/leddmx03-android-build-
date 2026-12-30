@@ -231,7 +231,7 @@ object LedBle {
                 main.removeCallbacks(link.timeout)
                 remember(g.device.address)
                 updateReady()
-                status(link.key, "connected", g.device.name ?: "LEDDMX")
+                status(link.key, "connected", g.device.name ?: "LEDDMX", g.device.address)
                 flush(link)
             }
         }
@@ -268,9 +268,9 @@ object LedBle {
 
     private fun prefs() = ctx.getSharedPreferences("strips", Context.MODE_PRIVATE)
 
-    private fun status(key: String, state: String, detail: String = "") {
+    private fun status(key: String, state: String, detail: String = "", address: String = "") {
         if (key.startsWith("bg:")) return
-        js?.invoke("window.__ble && __ble.onStatus(${JSONObject.quote(key)}, ${JSONObject.quote(state)}, ${JSONObject.quote(detail)})")
+        js?.invoke("window.__ble && __ble.onStatus(${JSONObject.quote(key)}, ${JSONObject.quote(state)}, ${JSONObject.quote(detail)}, ${JSONObject.quote(address)})")
     }
 
     val PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

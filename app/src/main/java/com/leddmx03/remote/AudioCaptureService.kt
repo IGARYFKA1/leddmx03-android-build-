@@ -17,15 +17,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import kotlin.math.pow
 
-/**
- * Captures currently playing Android media and applies the original LED LAMP
- * microphone-level transfer function used by MusicFragment:
- *   level = (mean(sample^2)^0.24) - 10, clamped to 0..100.
- *
- * The controller output is the original LEDDMX-03 setMusicBrightness packet
- * (opcode 0x01, data flag 0x01), emitted by MainActivity at the original
- * music-mode cadence. No synthetic RGB animation or guessed pixel protocol.
- */
+/** Captures playback. Controller modes use the LED LAMP microphone level curve. */
 class AudioCaptureService : Service() {
     companion object {
         const val ACTION_LEVEL = "com.leddmx03.remote.AUDIO_LEVEL"
@@ -81,7 +73,9 @@ class AudioCaptureService : Service() {
             sensitivity = intent.getIntExtra(EXTRA_SENSITIVITY, sensitivity).coerceIn(50, 1000)
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
-            selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
+            val nextMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
+            if (nextMode != selectedMode) restoreFill()
+            selectedMode = nextMode
             controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(1, 4)
             palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
         }
@@ -202,7 +196,9 @@ class AudioCaptureService : Service() {
                                 if (effect != 0) LedBle.writeAll(musicModePacket(effect))
                                 activePhoneEffect = effect
                             }
-                            if (selectedMode == "original") sendOriginalMusicPulse(originalControllerMusicLevel(samples, count))
+                            if (selectedMode.startsWith("fill:")) {
+                                sendFill(micLevel(samples, count))
+                            } else if (selectedMode == "original") sendOriginalMusicPulse(micLevel(samples, count))
                             else sendMusicPulse(originalMusicLevel(samples, count))
                         }
                         lastOutputAt = now
@@ -291,78 +287,67 @@ class AudioCaptureService : Service() {
         )
     }
 
-    /** Exact 20-band peak FFT transfer function ported from the original LEDDMX Music path. */
-    private fun originalControllerMusicLevel(samples: ShortArray, count: Int): Int {
-        if (count < 256) return 0
-        val n = Integer.highestOneBit(count).coerceAtMost(2048)
-        if (n < 256) return 0
-        val real = DoubleArray(n)
-        val imag = DoubleArray(n)
-        for (i in 0 until n) {
-            val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
-            real[i] = samples[i].toDouble() / 32768.0 * window
+    private fun micLevel(samples: ShortArray, count: Int): Int {
+        var energy = 0.0
+        for (i in 0 until count) energy += samples[i].toDouble() * samples[i]
+        return ((energy / count).pow(0.24).toInt() - 10).coerceAtLeast(0)
+    }
+
+    private var fullLength = 0
+    private var order = 3
+    private var lit = -1
+    private var lastColor: Int? = null
+    private var lastFillAt = 0L
+
+    private fun lengthPacket(n: Int) = byteArrayOf(
+        0x7B, -1, 0x05, 0x04, (n shr 8).toByte(), n.toByte(), order.toByte(), -1, -65
+    )
+    private fun rgbPacket(c: Int) = byteArrayOf(
+        0x7B, -1, 7, (c shr 16).toByte(), (c shr 8).toByte(), c.toByte(), 0, -1, -65
+    )
+
+    private fun restoreFill() {
+        if (fullLength > 0) LedBle.writeAll(lengthPacket(fullLength))
+        fullLength = 0
+        lit = -1
+        lastColor = null
+        lastFillAt = 0L
+    }
+
+    // Only the active prefix is addressable. Clear the old tail before shortening it.
+    private fun sendFill(level: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastFillAt < 175L) return
+        lastFillAt = now
+        if (fullLength == 0) {
+            val parts = selectedMode.split(':')
+            fullLength = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 1024) ?: return
+            order = parts.getOrNull(2)?.toIntOrNull()?.coerceIn(1, 6) ?: 3
         }
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
-            j = j xor bit
-            if (i < j) {
-                val tr = real[i]; real[i] = real[j]; real[j] = tr
-                val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
+        val value = (level * sensitivity / 100).coerceIn(0, 100)
+        val target = (fullLength * value + 50) / 100
+        val step = (fullLength + 5) / 6
+        val start = lit.coerceAtLeast(0)
+        val next = start + (target - start).coerceIn(-step, step)
+        if (next != lit || lastColor != diyColor) {
+            if (lit < 0 || next < lit) LedBle.writeAll(rgbPacket(0))
+            if (next > 0) {
+                if (next != lit) LedBle.writeAll(lengthPacket(next))
+                LedBle.writeAll(rgbPacket(diyColor))
             }
+            lit = next
+            lastColor = diyColor
         }
-        var size = 2
-        while (size <= n) {
-            val half = size shr 1
-            val angle = -2.0 * Math.PI / size
-            val stepR = kotlin.math.cos(angle)
-            val stepI = kotlin.math.sin(angle)
-            var base = 0
-            while (base < n) {
-                var wr = 1.0; var wi = 0.0
-                for (k in 0 until half) {
-                    val even = base + k; val odd = even + half
-                    val tr = wr * real[odd] - wi * imag[odd]
-                    val ti = wr * imag[odd] + wi * real[odd]
-                    real[odd] = real[even] - tr; imag[odd] = imag[even] - ti
-                    real[even] += tr; imag[even] += ti
-                    val nextWr = wr * stepR - wi * stepI
-                    wi = wr * stepI + wi * stepR; wr = nextWr
-                }
-                base += size
-            }
-            size = size shl 1
-        }
-        var weightedEnergy = 0.0
-        var weights = 0
-        val maxBin = n / 2
-        for (band in 0 until 20) {
-            val start = (2.0 * (maxBin / 2.0).pow(band / 20.0)).toInt().coerceAtLeast(1)
-            val end = (2.0 * (maxBin / 2.0).pow((band + 1) / 20.0)).toInt()
-                .coerceAtLeast(start + 1).coerceAtMost(maxBin)
-            var peak = 0.0
-            for (bin in start until end) {
-                val magnitude = kotlin.math.hypot(real[bin], imag[bin]) * 2.0 / n
-                if (magnitude > peak) peak = magnitude
-            }
-            weightedEnergy += peak
-            weights++
-        }
-        val spectralLevel = if (weights == 0) 0.0 else weightedEnergy / weights
-        return (kotlin.math.ln(1.0 + spectralLevel * 180.0) / kotlin.math.ln(181.0) * 100.0)
-            .toInt().coerceIn(0, 100)
+        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName).putExtra("level", lit * 100 / fullLength))
     }
 
     private fun musicModePacket(mode: Int) = byteArrayOf(
-        0x7B, 0xFF.toByte(), 0x0B, mode.coerceIn(1, 4).toByte(), 0x01,
+        0x7B, 0xFF.toByte(), 0x0B, (mode.coerceIn(1, 4) - 1).toByte(), 0x01,
         0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xBF.toByte()
     )
 
     private fun sendOriginalMusicPulse(level: Int) {
-        val boosted = (level.coerceIn(0, 100) * sensitivity / 100f).coerceIn(0f, 100f)
-        smoothedLevel = smoothedLevel * 0.35f + boosted * 0.65f
-        val value = smoothedLevel.toInt().coerceIn(0, 100)
+        val value = (level * sensitivity / 100).coerceIn(0, 100)
         val packet = if (diyMusicEnabled) {
             val r = android.graphics.Color.red(diyColor) * value / 100
             val g = android.graphics.Color.green(diyColor) * value / 100
@@ -442,6 +427,7 @@ class AudioCaptureService : Service() {
         isRunning = false
         try { record?.stop() } catch (_: Exception) {}
         try { worker?.join(500) } catch (_: Exception) {}
+        synchronized(outputLock) { restoreFill() }
         try { record?.release() } catch (_: Exception) {}
         record = null
         worker = null
