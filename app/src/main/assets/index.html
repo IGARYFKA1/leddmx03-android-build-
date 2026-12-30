@@ -2637,7 +2637,10 @@ function checkSchedules() {
 // ---------------------------------------------------------------------------
 // Settings: appearance, strip configuration and your data
 
-let pixelCount = Math.max(1, Math.min(1024, Number.parseInt(store.get('pixelCount', 200), 10) || 200));
+const storedPixelCount = Number.parseInt(store.get('pixelCount', 200), 10) || 200;
+// v1.5.1 defaulted to 100; migrate that untouched default to the new 200-LED baseline.
+let pixelCount = Math.max(1, Math.min(1024, storedPixelCount === 100 ? 200 : storedPixelCount));
+if (storedPixelCount === 100) store.set('pixelCount', 200);
 let effectCenterShift = Math.max(-100, Math.min(100, Number.parseInt(store.get('effectCenterShift', 0), 10) || 0));
 $('pixelCount').value = pixelCount;
 $('effectCenterShift').value = effectCenterShift;
