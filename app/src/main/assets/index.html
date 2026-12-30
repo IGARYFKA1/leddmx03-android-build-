@@ -390,14 +390,13 @@
     <!-- MUSIC -->
     <section class="view" id="v-music">
       <div class="card offline-dim">
-        <span class="label">LED strip configuration</span>
-        <div class="row">
-          <label for="pixelCount">Physical LED count</label>
-          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="200" style="width:110px">
-          <button id="applyPixelCount" class="primary">Apply</button>
+        <span class="label">Effect center offset</span>
+        <div class="slider" style="grid-template-columns:1fr 88px">
+          <input type="range" id="pixelCountRange" min="1" max="1024" step="1" value="200" aria-label="Effect center offset">
+          <input type="number" id="pixelCount" min="1" max="1024" step="1" value="200" aria-label="Effect center offset value">
         </div>
-        <p class="note">Set the actual total number of LEDs. This value configures the controller and can affect the built-in effect's center; it does not expand the effect area by itself.</p>
-        <p class="note" id="pixelConfigStatus">The saved count is sent automatically when a controller connects.</p>
+        <p class="note">Adjusts the controller's configured LED count, which shifts the effect center in built-in modes 2 and 4. Modes 1 and 3 start from the beginning of the strip. The value is applied automatically as you move the slider or edit the number.</p>
+        <p class="note" id="pixelConfigStatus">The saved value is sent automatically when a controller connects.</p>
       </div>
       <div class="card offline-dim">
         <div class="seg" id="source">
@@ -2641,18 +2640,27 @@ const storedPixelCount = Number.parseInt(store.get('pixelCount', 200), 10) || 20
 let pixelCount = Math.max(1, Math.min(1024, storedPixelCount === 100 ? 200 : storedPixelCount));
 if (storedPixelCount === 100) store.set('pixelCount', 200);
 $('pixelCount').value = pixelCount;
-$('applyPixelCount').onclick = () => {
-  const count = Number.parseInt($('pixelCount').value, 10);
-  if (!Number.isInteger(count) || count < 1 || count > 1024) {
-    toast('Enter an LED count from 1 to 1024.');
-    $('pixelCount').value = pixelCount;
-    return;
-  }
+$('pixelCountRange').value = pixelCount;
+let pixelConfigTimer = null;
+function updateEffectCenter(value) {
+  const count = Number.parseInt(value, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 1024) return false;
   pixelCount = count;
-  store.set('pixelCount', pixelCount);
-  send('config', CMD.configPixels(pixelCount, 3));
-  $('pixelConfigStatus').textContent = 'Sent configuration: ' + pixelCount + ' physical LEDs, GRB order.';
-  toast('LED count sent to connected controller(s)');
+  $('pixelCount').value = count;
+  $('pixelCountRange').value = count;
+  store.set('pixelCount', count);
+  $('pixelConfigStatus').textContent = 'Applying effect center offset: ' + count + '…';
+  clearTimeout(pixelConfigTimer);
+  pixelConfigTimer = setTimeout(() => {
+    send('config', CMD.configPixels(pixelCount, 3));
+    $('pixelConfigStatus').textContent = 'Applied effect center offset: ' + pixelCount + '.';
+  }, 100);
+  return true;
+}
+$('pixelCountRange').oninput = () => updateEffectCenter($('pixelCountRange').value);
+$('pixelCount').oninput = () => updateEffectCenter($('pixelCount').value);
+$('pixelCount').onchange = () => {
+  if (!updateEffectCenter($('pixelCount').value)) $('pixelCount').value = pixelCount;
 };
 
 const applyAppearance = (v) => {
