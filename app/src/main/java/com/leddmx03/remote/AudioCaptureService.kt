@@ -77,17 +77,17 @@ class AudioCaptureService : Service() {
             diyMusicEnabled = intent.getBooleanExtra(EXTRA_DIY_ENABLED, diyMusicEnabled)
             diyColor = intent.getIntExtra(EXTRA_DIY_COLOR, diyColor)
             selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: selectedMode
-            controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(1, 4)
+            controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, controllerMusicMode).coerceIn(1, 6)
             palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
             if (selectedMode == "original" && (oldMode != selectedMode || oldControllerMode != controllerMusicMode))
-                LedBle.writeAll(musicModePacket(controllerMusicMode))
+                LedBle.writeAll(musicModePacket(controllerModePacketId(controllerMusicMode)))
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
         selectedMode = intent.getStringExtra(EXTRA_SHOW_MODE) ?: "show"
-        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 1).coerceIn(1, 4)
+        controllerMusicMode = intent.getIntExtra(EXTRA_CONTROLLER_MODE, 1).coerceIn(1, 6)
         palette = intent.getIntArrayExtra(EXTRA_PALETTE) ?: palette
-        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerMusicMode))
+        if (selectedMode == "original") LedBle.writeAll(musicModePacket(controllerModePacketId(controllerMusicMode)))
         createNotificationChannel()
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
@@ -198,7 +198,7 @@ class AudioCaptureService : Service() {
                 if (count > 0) {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastOutputAt >= OUTPUT_INTERVAL_MS) {
-                        if (selectedMode == "original") sendOriginalMusicPulse(originalControllerMusicLevel(samples, count))
+                        if (selectedMode == "original") sendOriginalMusicPulse(if (controllerMusicMode <= 2) originalControllerMusicLevel(samples, count) else adaptedStripMicLevel(samples, count, controllerMusicMode - 2))
                         else sendMusicPulse(originalMusicLevel(samples, count))
                         lastOutputAt = now
                     }
@@ -347,6 +347,21 @@ class AudioCaptureService : Service() {
         val spectralLevel = if (weights == 0) 0.0 else weightedEnergy / weights
         return (kotlin.math.ln(1.0 + spectralLevel * 180.0) / kotlin.math.ln(181.0) * 100.0)
             .toInt().coerceIn(0, 100)
+    }
+
+    /** Map the six app choices onto the controller's four phone-music protocol slots. */
+    private fun controllerModePacketId(mode: Int): Int = if (mode <= 2) mode.coerceIn(1, 2) else (mode - 2).coerceIn(1, 4)
+
+    /** Reinterpret phone FFT bands as the first four Strip Mic-style reactions. */
+    private fun adaptedStripMicLevel(samples: ShortArray, count: Int, effect: Int): Int {
+        val bands = originalMusicLevel(samples, count)
+        val mixed = when (effect.coerceIn(1, 4)) {
+            1 -> maxOf(bands.bass.toFloat(), bands.level * 0.42f)
+            2 -> maxOf(bands.mid.toFloat(), bands.level * 0.38f)
+            3 -> maxOf(bands.high.toFloat(), bands.level * 0.30f)
+            else -> bands.bass * 0.40f + bands.mid * 0.35f + bands.high * 0.25f
+        }
+        return mixed.toInt().coerceIn(0, 100)
     }
 
     private fun musicModePacket(mode: Int) = byteArrayOf(
