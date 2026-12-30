@@ -408,11 +408,11 @@
         <div class="row"><button id="micBtn" class="primary big"><svg class="i"><use href="#i-play"/></svg><span>Start the show</span></button></div>
         <div class="card" id="phoneAudioSettings" style="display:none">
           <div class="card-h"><span class="label">Phone playback capture</span><span class="note">Android 10+</span></div>
-          <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="500"><span class="val" id="phoneSensVal">500%</span></div>
+          <div class="slider"><span>Music sensitivity</span><input type="range" id="phoneSens" min="50" max="1000" value="100"><span class="val" id="phoneSensVal">100%</span></div>
           <label class="check"><input type="checkbox" id="phoneOriginal"> Use original controller Music mode (4 built-in modes)</label>
           <div class="row" id="originalMusicOptions" style="display:none"><span class="note">Controller mode</span><select id="originalMusicMode"><option value="0">Music 1</option><option value="1">Music 2</option><option value="2">Music 3</option><option value="3">Music 4</option></select></div>
           <label class="check"><input type="checkbox" id="phoneDiy"> DIY color breathing (instead of controller Music)</label>
-          <p class="note">Sensitivity gain: 50–1000%. Higher values raise the response to quieter audio; at 100% output it saturates and cannot increase further. Spatial movement depends on the controller's built-in effect, not this gain slider.</p>
+          <p class="note">Sensitivity gain: 50–1000% (default 100%). High gain can push the music pulse to its 100% protocol limit too early. The meter shows the audio level being sent, not how much physical strip is illuminated; spatial coverage is determined by the controller effect and configured pixel count.</p>
           <p class="note">Captures audio from other apps when Android and the playing app allow it. Android will ask for audio capture permission.</p>
         </div>
 
@@ -2067,7 +2067,10 @@ addEventListener('keyup', (e) => {
 
 let music = null;
 let nativeMusic = false;
-$('phoneSens').value = store.get('phoneSens', 500);
+const savedPhoneSensitivity = store.get('phoneSens', 100);
+// 500% was the old factory default and caused ordinary playback to clip at 100%.
+$('phoneSens').value = savedPhoneSensitivity === 500 ? 100 : savedPhoneSensitivity;
+if (savedPhoneSensitivity === 500) store.set('phoneSens', 100);
 $('phoneSensVal').textContent = $('phoneSens').value + '%';
 $('phoneDiy').checked = store.get('phoneDiy', false);
 $('phoneOriginal').checked = store.get('phoneOriginal', false);
