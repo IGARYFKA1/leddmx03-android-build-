@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: leddmx03-release
+  group: leddmx03-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
